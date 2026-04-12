@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign In — evalAI</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<nav class="navbar">
+  <a href="login.html" class="nav-brand"><span class="brand-c">eval</span><span class="brand-t">AI</span></a>
+</nav>
+<main class="auth-page">
+<div class="auth-wrap au">
+  <div class="auth-logo auth-logo--login">&#127891;</div>
+  <h1 class="auth-title">Welcome back</h1>
+  <p class="auth-sub">Sign in to your teacher account</p>
+  <div id="msg"></div>
+  <div class="auth-card">
+    <form id="loginForm" novalidate>
+      <div class="form-group">
+        <label class="form-label">Email Address</label>
+        <input class="form-input" type="text" id="email" placeholder="you@school.com" autocomplete="email">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password</label>
+        <div class="pw-wrap">
+          <input class="form-input" type="password" id="password" placeholder="••••••••" autocomplete="current-password">
+          <button type="button" class="pw-toggle" id="pwToggle">&#128065;</button>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-cyan btn-full" id="submitBtn">Sign In &rarr;</button>
+    </form>
+    <div class="auth-divider">or</div>
+    <p class="auth-switch" style="margin-top:0">Don't have an account? <a href="signup.html">Create account</a></p>
+  </div>
+</div>
+</main>
+<script>
+const er=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const M=document.getElementById('msg');
+const B=document.getElementById('submitBtn');
+document.getElementById('pwToggle').addEventListener('click',function(){
+  var p=document.getElementById('password');
+  p.type=p.type==='password'?'text':'password';
+  this.textContent=p.type==='password'?'\u{1F441}':'\u{1F648}';
+});
+document.getElementById('loginForm').addEventListener('submit',async function(e){
+  e.preventDefault(); M.innerHTML='';
+  var em=document.getElementById('email').value.trim();
+  var pw=document.getElementById('password').value;
+  if(!em){showErr('Email is required.');return;}
+  if(!er.test(em)){showErr('Please enter a valid email.');return;}
+  if(!pw){showErr('Password is required.');return;}
+  B.disabled=true; B.innerHTML='<span class="spinner"></span> Signing in...';
+  try{
+    var fd=new FormData();fd.append('email',em);fd.append('password',pw);
+    var r=await fetch('login',{method:'POST',body:new URLSearchParams({email:em,password:pw}),redirect:'follow'});
+    var url=r.url||window.location.href;
+    if(url.includes('error=invalid')){showErr('Invalid email or password.');}
+    else if(url.includes('dashboard')||url.includes('Dashboard')){window.location.href=r.url;}
+    else{var text=await r.text();if(text.includes('Welcome')||text.includes('Dashboard')){window.location.href='dashboard.jsp';}else{showErr('Login failed. Check credentials.');}}
+  }catch(err){showErr('Cannot connect. Is Tomcat running?');}
+  finally{B.disabled=false;B.innerHTML='Sign In &rarr;';}
+});
+function showErr(m){M.innerHTML='<div class="alert alert-error">&#9888; '+m+'</div>';}
+var p=new URLSearchParams(location.search);
+if(p.get('error')==='invalid')showErr('Invalid email or password.');
+if(p.get('success')==='registered')M.innerHTML='<div class="alert alert-success">&#10003; Account created! Please sign in.</div>';
+</script>
+</body>
+</html>
