@@ -26,7 +26,7 @@ public class GeminiService {
     // ║  PASTE YOUR GROQ API KEY HERE                        ║
     // ║  https://console.groq.com/keys → Create API Key      ║
     // ╚══════════════════════════════════════════════════════╝
-    private static final String API_KEY = "Create API Key";
+    private static final String API_KEY = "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";
 
     private static final String API_URL      = "https://api.groq.com/openai/v1/chat/completions";
     private static final String TEXT_MODEL   = "llama-3.3-70b-versatile";
