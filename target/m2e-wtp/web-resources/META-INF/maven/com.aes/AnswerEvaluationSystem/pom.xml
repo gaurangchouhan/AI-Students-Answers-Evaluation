@@ -62,16 +62,28 @@
 
         <!-- iText 5 — Report card PDF generation -->
         <dependency>
-            <groupId>com.itextpdf</groupId>
-            <artifactId>itextpdf</artifactId>
-            <version>5.5.13.4</version>
-        </dependency>
+	       <groupId>com.itextpdf</groupId>
+	       <artifactId>itextpdf</artifactId>
+	       <version>5.5.13.4</version>
+   		</dependency>
 
         <!-- Multipart file upload (built into Servlet 3.0+, but explicit helps IDEs) -->
         <dependency>
             <groupId>commons-fileupload</groupId>
             <artifactId>commons-fileupload</artifactId>
             <version>1.5</version>
+        </dependency>
+        
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi</artifactId>
+            <version>5.2.5</version>
+        </dependency>
+        
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>5.2.5</version>
         </dependency>
 
     </dependencies>

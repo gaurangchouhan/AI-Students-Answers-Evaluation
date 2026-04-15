@@ -61,6 +61,7 @@ public class QuestionResultDAO {
                 while (rs.next()) {
                     QuestionResult r = new QuestionResult();
                     r.setQuestionNumber(rs.getInt("question_number"));
+                    r.setQuestionLabel(rs.getString("question_label"));
                     r.setQuestionText(rs.getString("question_text"));
                     r.setStudentAnswer(rs.getString("student_answer"));
                     r.setMarksObtained(rs.getInt("marks_obtained"));

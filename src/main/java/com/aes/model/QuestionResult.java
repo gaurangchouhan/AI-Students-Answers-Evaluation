@@ -33,4 +33,16 @@ public class QuestionResult {
     public void    setAttemptedCount(int c)              { this.attemptedCount = c; }
     public int     getAttemptedMaxMarks()                { return attemptedMaxMarks; }
     public void    setAttemptedMaxMarks(int m)           { this.attemptedMaxMarks = m; }
+
+	public void setQuestionLabel(String string) {
+		// TODO Auto-generated method stub
+		
+	}
+
+	public String getQuestionLabel() {
+		// TODO Auto-generated method stub
+		return null;
+	}
+
+	
 }

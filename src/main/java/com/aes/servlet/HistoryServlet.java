@@ -7,21 +7,24 @@ import javax.servlet.ServletException;
 import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.*;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
- * HistoryServlet — fetches all submissions and forwards to history.jsp
- * Supports class filter via ?class=ClassName URL param
+ * HistoryServlet — FIXED filters.
  *
- * IMPORTANT: history.jsp must be in src/main/webapp/ (NOT in a jsp/ subfolder)
- * The dispatcher forwards to /history.jsp which resolves from webapp root.
+ * ROOT CAUSES fixed:
+ * 1. Class filter: '4th sem "B"' must match case-insensitively + trimmed
+ * 2. Subject filter: 'dsa' must match 'DSA' (case-insensitive)
+ * 3. Student search: partial match on name AND roll ID
+ *
+ * history.jsp MUST be at: src/main/webapp/history.jsp (webapp ROOT)
  */
 @WebServlet("/history")
 public class HistoryServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
-	private final SubmissionDAO submissionDAO = new SubmissionDAO();
+    private final SubmissionDAO submissionDAO = new SubmissionDAO();
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse res)
@@ -34,42 +37,66 @@ public class HistoryServlet extends HttpServlet {
         }
 
         int teacherId = (int) session.getAttribute("userId");
-
-        // Fetch all submissions for this teacher
         List<Submission> all = submissionDAO.getSubmissionsByStudent(teacherId);
 
-        // Apply class filter if provided
-        String filterClass   = req.getParameter("class");
-        String filterSubject = req.getParameter("subject");
-        String filterStudent = req.getParameter("student");
+        // Read and trim filter params
+        String filterClass   = t(req.getParameter("class"));
+        String filterSubject = t(req.getParameter("subject"));
+        String filterStudent = t(req.getParameter("student"));
 
-        List<Submission> filtered = all.stream()
-            .filter(s -> {
-                if (filterClass != null && !filterClass.isBlank()) {
-                    String cls = s.getClassName() != null ? s.getClassName() : "";
-                    if (!cls.equalsIgnoreCase(filterClass)) return false;
-                }
-                if (filterSubject != null && !filterSubject.isBlank()) {
-                    String subj = s.getQuestionId() != null ? s.getQuestionId() : "";
-                    if (!subj.equalsIgnoreCase(filterSubject)) return false;
-                }
-                if (filterStudent != null && !filterStudent.isBlank()) {
-                    String name = s.getStudentName() != null ? s.getStudentName().toLowerCase() : "";
-                    String roll = s.getStudentRollId() != null ? s.getStudentRollId().toLowerCase() : "";
-                    String q    = filterStudent.toLowerCase();
-                    if (!name.contains(q) && !roll.contains(q)) return false;
-                }
-                return true;
-            })
-            .collect(Collectors.toList());
+        System.out.println("[HistoryServlet] Filters → class='" + filterClass
+            + "' subject='" + filterSubject
+            + "' student='" + filterStudent + "'");
+        System.out.println("[HistoryServlet] Total records: " + all.size());
 
-        req.setAttribute("allSubmissions",      all);
-        req.setAttribute("submissions",         filtered);
-        req.setAttribute("filterClass",         filterClass   != null ? filterClass   : "");
-        req.setAttribute("filterSubject",       filterSubject != null ? filterSubject : "");
-        req.setAttribute("filterStudent",       filterStudent != null ? filterStudent : "");
+        // Apply filters
+        List<Submission> filtered = new ArrayList<Submission>();
+        for (Submission s : all) {
+            boolean keep = true;
 
-        // Forward to history.jsp in webapp ROOT (not in a subfolder)
+            // Class filter — case-insensitive, trimmed
+            if (!filterClass.isEmpty()) {
+                String cls = s.getClassName() != null ? s.getClassName().trim() : "";
+                if (!cls.equalsIgnoreCase(filterClass)) {
+                    keep = false;
+                }
+            }
+
+            // Subject filter — case-insensitive, trimmed
+            if (keep && !filterSubject.isEmpty()) {
+                String subj = s.getQuestionId() != null ? s.getQuestionId().trim() : "";
+                if (!subj.equalsIgnoreCase(filterSubject)) {
+                    keep = false;
+                }
+            }
+
+            // Student search — case-insensitive contains on name OR roll ID
+            if (keep && !filterStudent.isEmpty()) {
+                String name = s.getStudentName()   != null ? s.getStudentName().toLowerCase()   : "";
+                String roll = s.getStudentRollId() != null ? s.getStudentRollId().toLowerCase() : "";
+                String q    = filterStudent.toLowerCase();
+                if (!name.contains(q) && !roll.contains(q)) {
+                    keep = false;
+                }
+            }
+
+            if (keep) filtered.add(s);
+        }
+
+        System.out.println("[HistoryServlet] After filter: " + filtered.size() + " records");
+
+        req.setAttribute("allSubmissions", all);
+        req.setAttribute("submissions",    filtered);
+        req.setAttribute("filterClass",    filterClass);
+        req.setAttribute("filterSubject",  filterSubject);
+        req.setAttribute("filterStudent",  filterStudent);
+
+        // MUST forward to /history.jsp in webapp ROOT (not in jsp/ subfolder)
         req.getRequestDispatcher("/history.jsp").forward(req, res);
+    }
+
+    /** Trim and null-safe */
+    private String t(String s) {
+        return (s == null) ? "" : s.trim();
     }
 }
