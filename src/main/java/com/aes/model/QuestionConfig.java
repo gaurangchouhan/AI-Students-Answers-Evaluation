@@ -1,11 +1,14 @@
 package com.aes.model;
 
-/** Represents one question's number, text, and maximum marks. */
+/**
+ * QuestionConfig — one question configuration.
+ * FIXED: maxMarks stored as double to support 2.5, 1.5 etc.
+ */
 public class QuestionConfig {
 
     private int    questionNumber;
     private String questionText;
-    private int    maxMarks;
+    private double maxMarks;  // FIXED: double for decimal marks
 
     public QuestionConfig() {}
 
@@ -15,10 +18,23 @@ public class QuestionConfig {
         this.maxMarks       = maxMarks;
     }
 
-    public int    getQuestionNumber()               { return questionNumber; }
-    public void   setQuestionNumber(int n)          { this.questionNumber = n; }
-    public String getQuestionText()                 { return questionText; }
-    public void   setQuestionText(String t)         { this.questionText = t; }
-    public int    getMaxMarks()                     { return maxMarks; }
-    public void   setMaxMarks(int m)                { this.maxMarks = m; }
+    // New constructor for decimal marks
+    public QuestionConfig(int questionNumber, String questionText, double maxMarks) {
+        this.questionNumber = questionNumber;
+        this.questionText   = questionText;
+        this.maxMarks       = maxMarks;
+    }
+
+    public int    getQuestionNumber()             { return questionNumber; }
+    public void   setQuestionNumber(int n)        { this.questionNumber = n; }
+    public String getQuestionText()               { return questionText; }
+    public void   setQuestionText(String t)       { this.questionText = t; }
+
+    // Double getter (primary)
+    public double getMaxMarksDouble()             { return maxMarks; }
+    public void   setMaxMarksDouble(double m)     { this.maxMarks = m; }
+
+    // Int getter (backward compat)
+    public int    getMaxMarks()                   { return (int) Math.round(maxMarks); }
+    public void   setMaxMarks(int m)              { this.maxMarks = m; }
 }

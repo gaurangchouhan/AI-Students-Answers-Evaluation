@@ -7,7 +7,6 @@ import com.aes.model.Submission;
 
 import com.itextpdf.text.*;
 import com.itextpdf.text.pdf.*;
-import com.itextpdf.text.pdf.draw.LineSeparator;
 
 import javax.servlet.annotation.WebServlet;
 import javax.servlet.http.*;
@@ -16,66 +15,50 @@ import java.text.SimpleDateFormat;
 import java.util.List;
 
 /**
- * StudentResultServlet — Individual student result PDF with full Q&A breakdown.
+ * StudentResultServlet — Beautiful individual result PDF.
+ * Works even when question_results is empty (old submissions).
  * URL: /studentresult?id=SUBMISSION_ID
- *
- * PDF contains:
- *  - Student name, roll, class, subject, date
- *  - Score, percentage, pass/fail
- *  - Per-question: question text, student's answer, marks, feedback
- *  - Summary at end
  */
 @WebServlet("/studentresult")
 public class StudentResultServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
-    private final SubmissionDAO     submissionDAO     = new SubmissionDAO();
-    private final QuestionResultDAO questionResultDAO = new QuestionResultDAO();
+    private final SubmissionDAO     subDAO = new SubmissionDAO();
+    private final QuestionResultDAO qrDAO  = new QuestionResultDAO();
 
     @Override
-    protected void doGet(HttpServletRequest req, HttpServletResponse res)
-            throws IOException {
+    protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
 
         HttpSession session = req.getSession(false);
         if (session == null || session.getAttribute("userId") == null) {
-            res.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Please login.");
-            return;
+            res.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Please login."); return;
         }
         int userId = (int) session.getAttribute("userId");
 
-        String idParam = req.getParameter("id");
-        if (idParam == null || idParam.isBlank()) {
-            res.sendError(HttpServletResponse.SC_BAD_REQUEST, "Missing id.");
-            return;
+        String idStr = req.getParameter("id");
+        if (idStr == null || idStr.isBlank()) {
+            res.sendError(400, "Missing id"); return;
         }
 
-        int submissionId;
-        try { submissionId = Integer.parseInt(idParam.trim()); }
-        catch (NumberFormatException e) {
-            res.sendError(HttpServletResponse.SC_BAD_REQUEST, "Invalid id."); return;
-        }
+        Submission sub = subDAO.getSubmissionById(Integer.parseInt(idStr.trim()), userId);
+        if (sub == null) { res.sendError(403, "Access denied"); return; }
 
-        Submission sub = submissionDAO.getSubmissionById(submissionId, userId);
-        if (sub == null) {
-            res.sendError(HttpServletResponse.SC_FORBIDDEN, "Access denied."); return;
-        }
+        List<QuestionResult> questions = qrDAO.getBySubmission(sub.getId());
+        System.out.println("[StudentResultServlet] Sub " + sub.getId()
+            + " → " + questions.size() + " question records");
 
-        List<QuestionResult> questions = questionResultDAO.getBySubmission(submissionId);
-
-        // Generate PDF
         res.setContentType("application/pdf");
-        String safeName = (sub.getStudentName() != null)
-            ? sub.getStudentName().replaceAll("[^a-zA-Z0-9_\\-]", "_") : "student";
-        String fileName = "Result_" + safeName + "_" + submissionId + ".pdf";
-        res.setHeader("Content-Disposition", "attachment; filename=\"" + fileName + "\"");
+        String safeName = safe(sub.getStudentName(), "student").replaceAll("[^a-zA-Z0-9_]", "_");
+        res.setHeader("Content-Disposition",
+            "attachment; filename=\"Result_" + safeName + "_" + sub.getId() + ".pdf\"");
 
         try {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            Document doc = new Document(PageSize.A4, 40, 40, 50, 40);
+            Document doc = new Document(PageSize.A4, 45, 45, 55, 45);
             PdfWriter writer = PdfWriter.getInstance(doc, baos);
-            writer.setPageEvent(new HeaderFooter(sub));
+            writer.setPageEvent(new Footer(sub));
             doc.open();
-            buildStudentPDF(doc, sub, questions);
+            buildPDF(doc, sub, questions);
             doc.close();
             res.getOutputStream().write(baos.toByteArray());
         } catch (DocumentException e) {
@@ -83,289 +66,370 @@ public class StudentResultServlet extends HttpServlet {
         }
     }
 
-    // ─── PDF CONTENT ────────────────────────────────────────────────
-
-    private void buildStudentPDF(Document doc, Submission sub, List<QuestionResult> questions)
+    private void buildPDF(Document doc, Submission sub, List<QuestionResult> qs)
             throws DocumentException, IOException {
 
-        BaseFont bfN = BaseFont.createFont(BaseFont.HELVETICA,      BaseFont.CP1252, false);
-        BaseFont bfB = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.CP1252, false);
+        // ── Fonts ─────────────────────────────────────────────────
+        BaseFont bfN  = BaseFont.createFont(BaseFont.HELVETICA,      BaseFont.CP1252, false);
+        BaseFont bfB  = BaseFont.createFont(BaseFont.HELVETICA_BOLD, BaseFont.CP1252, false);
 
-        Font fTitle   = new Font(bfB, 18, Font.NORMAL, new BaseColor(10, 20, 60));
-        Font fSub     = new Font(bfN, 10, Font.NORMAL, new BaseColor(80, 95, 130));
-        Font fLabel   = new Font(bfB,  9, Font.NORMAL, new BaseColor(80, 95, 130));
-        Font fVal     = new Font(bfN,  9, Font.NORMAL, new BaseColor(20, 30, 60));
-        Font fQNum    = new Font(bfB, 11, Font.NORMAL, new BaseColor(0, 100, 200));
-        Font fQText   = new Font(bfB,  9, Font.NORMAL, new BaseColor(20, 30, 60));
-        Font fQBody   = new Font(bfN,  9, Font.NORMAL, new BaseColor(40, 50, 80));
-        Font fFB      = new Font(bfN,  8, Font.ITALIC, new BaseColor(80, 95, 130));
-        Font fPass    = new Font(bfB, 13, Font.NORMAL, new BaseColor(0, 160, 80));
-        Font fFail    = new Font(bfB, 13, Font.NORMAL, new BaseColor(200, 40, 40));
-        Font fScore   = new Font(bfB, 22, Font.NORMAL, new BaseColor(0, 120, 220));
+        Font fBrand  = new Font(bfB, 11, Font.NORMAL, new BaseColor(0,  200, 170));
+        Font fTitle  = new Font(bfB, 20, Font.NORMAL, new BaseColor(10,  20,  60));
+        Font fLabel  = new Font(bfB,  9, Font.NORMAL, new BaseColor(80, 100, 140));
+        Font fVal    = new Font(bfN,  9, Font.NORMAL, new BaseColor(20,  35,  70));
+        Font fScore  = new Font(bfB, 32, Font.NORMAL, new BaseColor(0,  120, 220));
+        Font fPct    = new Font(bfB, 18, Font.NORMAL, new BaseColor(90,  40, 180));
+        Font fPass   = new Font(bfB, 15, Font.NORMAL, new BaseColor(0,  155,  75));
+        Font fFail   = new Font(bfB, 15, Font.NORMAL, new BaseColor(200,  35,  35));
+        Font fQNum   = new Font(bfB, 10, Font.NORMAL, new BaseColor(0,  110, 200));
+        Font fQText  = new Font(bfB,  9, Font.NORMAL, new BaseColor(20,  35,  70));
+        Font fAns    = new Font(bfN,  9, Font.NORMAL, new BaseColor(50,  65, 100));
+        Font fFB     = new Font(bfN,  8, Font.ITALIC, new BaseColor(90, 110, 150));
+        Font fSect   = new Font(bfB, 11, Font.NORMAL, new BaseColor(10,  20,  60));
+        Font fSmall  = new Font(bfN,  7, Font.NORMAL, new BaseColor(150,160,180));
 
-        BaseColor cLine  = new BaseColor(220, 228, 240);
-        BaseColor cQBg   = new BaseColor(245, 248, 255);
-        BaseColor cGreen = new BaseColor(230, 252, 238);
-        BaseColor cRed   = new BaseColor(255, 238, 238);
-        BaseColor cAmber = new BaseColor(255, 248, 225);
+        BaseColor cLine  = new BaseColor(210, 220, 238);
+        BaseColor cHdr   = new BaseColor(12,  22,  70);
+        BaseColor cGreen = new BaseColor(226, 252, 234);
+        BaseColor cRed   = new BaseColor(255, 234, 234);
+        BaseColor cAmber = new BaseColor(255, 247, 215);
+        BaseColor cGray  = new BaseColor(244, 245, 248);
 
-        String sn   = safe(sub.getStudentName(),   "Unknown Student");
-        String roll = safe(sub.getStudentRollId(), "—");
-        String cls  = safe(sub.getClassName(),     "—");
-        String subj = safe(sub.getQuestionId(),    "—");
-        int    sc   = sub.getScore()           != null ? sub.getScore()           : 0;
-        int    mx   = sub.getDisplayMaxMarks() != null ? sub.getDisplayMaxMarks() : sc;
-        double pct  = mx > 0 ? sc * 100.0 / mx : 0;
-        String date = sub.getUploadTime() != null
+        // Safe values
+        String sn    = safe(sub.getStudentName(),   "Unknown Student");
+        String roll  = safe(sub.getStudentRollId(), "—");
+        String cls   = safe(sub.getClassName(),     "—");
+        String subj  = safe(sub.getQuestionId(),    "—");
+        int    sc    = sub.getScore()           != null ? sub.getScore()           : 0;
+        int    mx    = sub.getDisplayMaxMarks() != null ? sub.getDisplayMaxMarks() : sc;
+        double pct   = mx > 0 ? sc * 100.0 / mx : 0;
+        String date  = sub.getUploadTime() != null
             ? new SimpleDateFormat("dd MMM yyyy, hh:mm a").format(sub.getUploadTime()) : "—";
 
-        // ── Title ──────────────────────────────────────────────────
-        Paragraph title = new Paragraph("evalAI — Student Evaluation Report", fTitle);
-        title.setAlignment(Element.ALIGN_CENTER);
-        title.setSpacingAfter(4);
-        doc.add(title);
+        // ══════════════════════════════════════════════════════════
+        // SECTION 1: HEADER BANNER
+        // ══════════════════════════════════════════════════════════
 
-        addHRule(doc, cLine);
+        // Top brand + title
+        PdfPTable hdr = new PdfPTable(1);
+        hdr.setWidthPercentage(100);
+        PdfPCell hdrCell = new PdfPCell();
+        hdrCell.setBackgroundColor(cHdr);
+        hdrCell.setBorder(0);
+        hdrCell.setPadding(18);
 
-        // ── Student info table ─────────────────────────────────────
-        PdfPTable info = new PdfPTable(4);
-        info.setWidthPercentage(100);
-        info.setWidths(new float[]{1.2f, 2f, 1.2f, 2f});
-        info.setSpacingBefore(8); info.setSpacingAfter(8);
+        Paragraph brand = new Paragraph("evalAI", fBrand);
+        brand.setSpacingAfter(2);
+        hdrCell.addElement(brand);
 
-        addInfoCell(info, "Student Name",  fLabel, fVal, sn);
-        addInfoCell(info, "Roll ID",       fLabel, fVal, roll);
-        addInfoCell(info, "Class",         fLabel, fVal, cls);
-        addInfoCell(info, "Subject",       fLabel, fVal, subj);
-        addInfoCell(info, "Date",          fLabel, fVal, date);
-        addInfoCell(info, "Pages",         fLabel, fVal,
-            sub.getPdfPageCount() != null ? sub.getPdfPageCount() + " page(s)" : "—");
+        Paragraph titleP = new Paragraph("Student Evaluation Report", fTitle);
+        titleP.setFont(new Font(bfB, 20, Font.NORMAL, BaseColor.WHITE));
+        hdrCell.addElement(titleP);
+
+        Paragraph subtitleP = new Paragraph(subj + "  •  " + cls + "  •  " + date,
+            new Font(bfN, 9, Font.NORMAL, new BaseColor(160, 180, 220)));
+        subtitleP.setSpacingBefore(4);
+        hdrCell.addElement(subtitleP);
+
+        hdr.addCell(hdrCell);
+        doc.add(hdr);
+
+        // ══════════════════════════════════════════════════════════
+        // SECTION 2: STUDENT INFO + SCORE SIDE BY SIDE
+        // ══════════════════════════════════════════════════════════
+
+        doc.add(Chunk.NEWLINE);
+
+        PdfPTable infoScore = new PdfPTable(new float[]{1.6f, 1f});
+        infoScore.setWidthPercentage(100);
+        infoScore.setSpacingAfter(8);
+
+        // Left: student details
+        PdfPCell infoCell = new PdfPCell();
+        infoCell.setBorder(Rectangle.BOX);
+        infoCell.setBorderColor(cLine);
+        infoCell.setBorderWidth(0.8f);
+        infoCell.setPadding(14);
+        infoCell.setBackgroundColor(new BaseColor(248, 250, 255));
+
+        String[][] fields = {
+            {"Student Name",  sn},
+            {"Roll ID",       roll},
+            {"Class",         cls},
+            {"Subject",       subj},
+            {"Exam Date",     date},
+            {"Pages Scanned", sub.getPdfPageCount() != null ? sub.getPdfPageCount() + " page(s)" : "1 page"},
+        };
         if (sub.getOptionalRule() != null && !sub.getOptionalRule().isBlank()) {
-            addInfoCell(info, "Exam Rule", fLabel, fVal, sub.getOptionalRule());
-            addInfoCell(info, "",          fLabel, fVal, "");
+            fields = appendRow(fields, new String[]{"Exam Rule", sub.getOptionalRule()});
         }
-        doc.add(info);
+        for (String[] f : fields) {
+            PdfPTable row = new PdfPTable(new float[]{0.9f, 1.5f});
+            row.setWidthPercentage(100);
+            PdfPCell lc = new PdfPCell(new Phrase(f[0], fLabel));
+            lc.setBorder(0); lc.setPadding(2); lc.setPaddingBottom(5);
+            PdfPCell vc = new PdfPCell(new Phrase(f[1], fVal));
+            vc.setBorder(0); vc.setPadding(2); vc.setPaddingBottom(5);
+            row.addCell(lc); row.addCell(vc);
+            infoCell.addElement(row);
+        }
+        infoScore.addCell(infoCell);
 
-        addHRule(doc, cLine);
+        // Right: score hero
+        PdfPCell scoreCell = new PdfPCell();
+        scoreCell.setBorder(Rectangle.BOX);
+        scoreCell.setBorderColor(cLine);
+        scoreCell.setBorderWidth(0.8f);
+        scoreCell.setPadding(14);
+        scoreCell.setHorizontalAlignment(Element.ALIGN_CENTER);
+        scoreCell.setVerticalAlignment(Element.ALIGN_MIDDLE);
 
-        // ── Score hero ─────────────────────────────────────────────
-        PdfPTable scoreRow = new PdfPTable(3);
-        scoreRow.setWidthPercentage(100);
-        scoreRow.setWidths(new float[]{2f, 2f, 2f});
-        scoreRow.setSpacingBefore(6); scoreRow.setSpacingAfter(6);
+        Paragraph scoreLbl = new Paragraph("SCORE", fLabel);
+        scoreLbl.setAlignment(Element.ALIGN_CENTER);
+        scoreCell.addElement(scoreLbl);
 
-        // Score
-        PdfPCell scCell = new PdfPCell();
-        scCell.setBorder(0); scCell.setHorizontalAlignment(Element.ALIGN_CENTER);
-        Paragraph scP = new Paragraph(sc + "/" + mx, fScore);
-        scP.setAlignment(Element.ALIGN_CENTER);
-        scCell.addElement(scP);
-        Paragraph scLbl = new Paragraph("SCORE", fLabel);
-        scLbl.setAlignment(Element.ALIGN_CENTER);
-        scCell.addElement(scLbl);
-        scoreRow.addCell(scCell);
+        Paragraph scoreNum = new Paragraph(sc + " / " + mx, fScore);
+        scoreNum.setAlignment(Element.ALIGN_CENTER);
+        scoreNum.setSpacingBefore(2);
+        scoreCell.addElement(scoreNum);
 
-        // Percentage
-        PdfPCell pctCell = new PdfPCell();
-        pctCell.setBorder(0); pctCell.setHorizontalAlignment(Element.ALIGN_CENTER);
-        Font fPct = new Font(bfB, 22, Font.NORMAL, new BaseColor(100, 50, 200));
-        Paragraph pctP = new Paragraph(String.format("%.1f%%", pct), fPct);
-        pctP.setAlignment(Element.ALIGN_CENTER);
-        pctCell.addElement(pctP);
-        Paragraph pctLbl = new Paragraph("PERCENTAGE", fLabel);
-        pctLbl.setAlignment(Element.ALIGN_CENTER);
-        pctCell.addElement(pctLbl);
-        scoreRow.addCell(pctCell);
+        Paragraph pctNum = new Paragraph(String.format("%.1f%%", pct), fPct);
+        pctNum.setAlignment(Element.ALIGN_CENTER);
+        pctNum.setSpacingBefore(4);
+        scoreCell.addElement(pctNum);
+
+        // Progress bar (drawn as narrow table)
+        PdfPTable progBar = new PdfPTable(1);
+        progBar.setWidthPercentage(85);
+        int fillPct = (int) Math.min(100, Math.max(0, pct));
+        // Background track
+        PdfPCell track = new PdfPCell(new Phrase(" "));
+        track.setFixedHeight(6f);
+        track.setBackgroundColor(new BaseColor(220, 228, 245));
+        track.setBorder(0); track.setPadding(0);
+        progBar.addCell(track);
+        scoreCell.addElement(progBar);
 
         // Pass/Fail
-        PdfPCell pfCell = new PdfPCell();
-        pfCell.setBorder(0);
         if (sub.getIsPass() != null) {
-            boolean pass   = sub.getIsPass();
-            Font pfFont    = pass ? fPass : fFail;
-            BaseColor pfBg = pass ? cGreen : cRed;
-            pfCell.setBackgroundColor(pfBg);
-            pfCell.setBorderColor(pass ? new BaseColor(0,180,80) : new BaseColor(200,50,50));
-            pfCell.setBorderWidth(1f); pfCell.setBorder(Rectangle.BOX);
-            Paragraph pfP = new Paragraph(pass ? "✓ PASS" : "✗ FAIL", pfFont);
+            boolean isPass = sub.getIsPass();
+            Paragraph pfP = new Paragraph(isPass ? "✓  PASS" : "✗  FAIL",
+                isPass ? fPass : fFail);
             pfP.setAlignment(Element.ALIGN_CENTER);
-            pfCell.addElement(pfP);
+            pfP.setSpacingBefore(10);
+            scoreCell.addElement(pfP);
             if (sub.getPassingMarks() > 0) {
-                Paragraph pmP = new Paragraph("Pass marks: " + sub.getPassingMarks(), fLabel);
+                Paragraph pmP = new Paragraph("Passing marks: " + sub.getPassingMarks(), fSmall);
                 pmP.setAlignment(Element.ALIGN_CENTER);
-                pfCell.addElement(pmP);
+                pmP.setSpacingBefore(3);
+                scoreCell.addElement(pmP);
             }
+        }
+
+        infoScore.addCell(scoreCell);
+        doc.add(infoScore);
+
+        // ══════════════════════════════════════════════════════════
+        // SECTION 3: QUESTION-WISE BREAKDOWN
+        // ══════════════════════════════════════════════════════════
+
+        Paragraph sectTitle = new Paragraph("Question-wise Evaluation", fSect);
+        sectTitle.setSpacingBefore(16);
+        sectTitle.setSpacingAfter(6);
+        doc.add(sectTitle);
+
+        if (qs == null || qs.isEmpty()) {
+            // No Q data (old submission) — explain clearly, don't just say "no data"
+            PdfPTable noDataBox = new PdfPTable(1);
+            noDataBox.setWidthPercentage(100);
+            PdfPCell ndc = new PdfPCell();
+            ndc.setBackgroundColor(new BaseColor(255, 248, 215));
+            ndc.setBorder(Rectangle.BOX);
+            ndc.setBorderColor(new BaseColor(220, 170, 0));
+            ndc.setBorderWidth(0.8f);
+            ndc.setPadding(14);
+
+            Paragraph nd1 = new Paragraph("Per-question details not available for this submission.",
+                new Font(bfB, 10, Font.NORMAL, new BaseColor(120, 80, 0)));
+            nd1.setSpacingAfter(5);
+            ndc.addElement(nd1);
+
+            Paragraph nd2 = new Paragraph(
+                "This submission was evaluated before individual question tracking was enabled. " +
+                "The overall score shown above is the final result.",
+                new Font(bfN, 9, Font.NORMAL, new BaseColor(120, 80, 0)));
+            ndc.addElement(nd2);
+
+            Paragraph nd3 = new Paragraph("Overall Result: " + sc + "/" + mx
+                + " (" + String.format("%.1f", pct) + "%)"
+                + (sub.getIsPass() != null ? "  —  " + (sub.getIsPass() ? "PASS" : "FAIL") : ""),
+                new Font(bfB, 11, Font.NORMAL, new BaseColor(0, 100, 0)));
+            nd3.setSpacingBefore(8);
+            ndc.addElement(nd3);
+
+            noDataBox.addCell(ndc);
+            doc.add(noDataBox);
+
         } else {
-            Paragraph pfP = new Paragraph("—", fSub);
-            pfP.setAlignment(Element.ALIGN_CENTER);
-            pfCell.addElement(pfP);
+            // Column header row
+            PdfPTable qHdrTbl = new PdfPTable(new float[]{0.7f, 1.5f, 2f, 2.5f, 1.2f});
+            qHdrTbl.setWidthPercentage(100);
+
+            String[] qHdrs = {"Q.No", "Question", "Student's Answer", "Evaluator Feedback", "Marks"};
+            for (String h : qHdrs) {
+                PdfPCell hc = new PdfPCell(new Phrase(h, new Font(bfB, 8, Font.NORMAL, BaseColor.WHITE)));
+                hc.setBackgroundColor(cHdr); hc.setPadding(6);
+                hc.setBorderColor(BaseColor.WHITE); hc.setBorderWidth(0.4f);
+                hc.setHorizontalAlignment(Element.ALIGN_CENTER);
+                qHdrTbl.addCell(hc);
+            }
+            doc.add(qHdrTbl);
+
+            int totObt = 0, totMax = 0;
+            for (QuestionResult qr : qs) {
+                int    mo   = qr.getMarksObtained();
+                int    mxq  = qr.getMaxMarks();
+                boolean skip= qr.isNotAttempted();
+                totObt += mo; totMax += mxq;
+
+                BaseColor rowBg = skip ? cGray : mo == mxq ? cGreen : mo == 0 ? cRed : cAmber;
+                String statusStr = skip ? "Not Attempted"
+                    : mo == mxq ? "Full Marks ✓"
+                    : mo == 0   ? "Incorrect ✗"
+                    :             "Partial ●";
+
+                PdfPTable qRow = new PdfPTable(new float[]{0.7f, 1.5f, 2f, 2.5f, 1.2f});
+                qRow.setWidthPercentage(100);
+
+                // Q.No
+                PdfPCell qnC = new PdfPCell(new Phrase("Q" + qr.getQuestionNumber(), fQNum));
+                qnC.setBackgroundColor(rowBg); qnC.setPadding(7);
+                qnC.setBorderColor(cLine); qnC.setBorderWidth(0.3f);
+                qnC.setHorizontalAlignment(Element.ALIGN_CENTER);
+                qRow.addCell(qnC);
+
+                // Question text
+                String qText = safe(qr.getQuestionText(), "Question " + qr.getQuestionNumber());
+                // Only show question text if it's a real question (not auto-generated)
+                if (qText.startsWith("Question ") && qText.matches("Question \\d+")) {
+                    qText = "—";
+                }
+                PdfPCell qtC = new PdfPCell(new Phrase(qText, fQText));
+                qtC.setBackgroundColor(rowBg); qtC.setPadding(7);
+                qtC.setBorderColor(cLine); qtC.setBorderWidth(0.3f);
+                qRow.addCell(qtC);
+
+                // Student's answer
+                String ans = skip ? "Not attempted"
+                    : safe(qr.getStudentAnswer(), "—");
+                if (ans.equals("Not found") || ans.equals("Evaluation failed.")) ans = "—";
+                PdfPCell ansC = new PdfPCell(new Phrase(ans, fAns));
+                ansC.setBackgroundColor(rowBg); ansC.setPadding(7);
+                ansC.setBorderColor(cLine); ansC.setBorderWidth(0.3f);
+                qRow.addCell(ansC);
+
+                // Feedback
+                String fb = skip ? "Question was not attempted."
+                    : safe(qr.getFeedback(), "No feedback available.");
+                if (fb.equals("Not attempted.")) fb = "Question was not attempted.";
+                PdfPCell fbC = new PdfPCell(new Phrase(fb, fFB));
+                fbC.setBackgroundColor(rowBg); fbC.setPadding(7);
+                fbC.setBorderColor(cLine); fbC.setBorderWidth(0.3f);
+                qRow.addCell(fbC);
+
+                // Marks
+                BaseColor markColor = skip ? new BaseColor(120,120,120)
+                    : mo == mxq ? new BaseColor(0, 140, 60)
+                    : mo == 0   ? new BaseColor(180, 30, 30)
+                    :             new BaseColor(150, 100, 0);
+                Font fMark = new Font(bfB, 10, Font.NORMAL, markColor);
+                Phrase markPhrase = new Phrase(mo + "/" + mxq + "\n", fMark);
+                markPhrase.add(new Chunk(statusStr, new Font(bfN, 6, Font.NORMAL, markColor)));
+                PdfPCell mkC = new PdfPCell(markPhrase);
+                mkC.setBackgroundColor(rowBg); mkC.setPadding(7);
+                mkC.setBorderColor(cLine); mkC.setBorderWidth(0.3f);
+                mkC.setHorizontalAlignment(Element.ALIGN_CENTER);
+                qRow.addCell(mkC);
+
+                doc.add(qRow);
+            }
+
+            // Total row
+            PdfPTable totRow = new PdfPTable(new float[]{0.7f, 1.5f, 2f, 2.5f, 1.2f});
+            totRow.setWidthPercentage(100);
+            totRow.setSpacingBefore(1);
+
+            Font fTotLbl = new Font(bfB, 10, Font.NORMAL, BaseColor.WHITE);
+            Font fTotVal = new Font(bfB, 12, Font.NORMAL, BaseColor.WHITE);
+
+            PdfPCell[] totCells = new PdfPCell[5];
+            for (int i = 0; i < 5; i++) {
+                totCells[i] = new PdfPCell();
+                totCells[i].setBackgroundColor(cHdr);
+                totCells[i].setPadding(8);
+                totCells[i].setBorderColor(BaseColor.WHITE);
+                totCells[i].setBorderWidth(0.4f);
+            }
+            totCells[0].addElement(new Phrase("TOTAL", fTotLbl));
+            totCells[0].setColspan(4);
+            // Put first 4 as one merged conceptually (iText doesn't merge in rows like this)
+            // Use colspan approach
+            PdfPTable finalTotRow = new PdfPTable(new float[]{4.7f, 1.2f});
+            finalTotRow.setWidthPercentage(100);
+
+            PdfPCell ftLbl = new PdfPCell(new Phrase(
+                "TOTAL  (" + String.format("%.1f%%", totMax > 0 ? totObt*100.0/totMax : 0) + ")"
+                + (sub.getIsPass() != null ? "  |  " + (sub.getIsPass() ? "PASS ✓" : "FAIL ✗") : ""),
+                fTotLbl));
+            ftLbl.setBackgroundColor(cHdr); ftLbl.setPadding(9);
+            ftLbl.setBorderColor(BaseColor.WHITE); ftLbl.setBorderWidth(0.4f);
+            ftLbl.setHorizontalAlignment(Element.ALIGN_RIGHT);
+            finalTotRow.addCell(ftLbl);
+
+            PdfPCell ftVal = new PdfPCell(new Phrase(totObt + "/" + totMax, fTotVal));
+            ftVal.setBackgroundColor(cHdr); ftVal.setPadding(9);
+            ftVal.setBorderColor(BaseColor.WHITE); ftVal.setBorderWidth(0.4f);
+            ftVal.setHorizontalAlignment(Element.ALIGN_CENTER);
+            finalTotRow.addCell(ftVal);
+
+            doc.add(finalTotRow);
         }
-        scoreRow.addCell(pfCell);
-        doc.add(scoreRow);
-
-        addHRule(doc, cLine);
-
-        // ── Question breakdown ─────────────────────────────────────
-        if (questions.isEmpty()) {
-            Paragraph noQ = new Paragraph("No per-question breakdown available for this submission.", fFB);
-            noQ.setSpacingBefore(10);
-            doc.add(noQ);
-            return;
-        }
-
-        Paragraph qTitle = new Paragraph("Question-wise Evaluation", new Font(bfB, 12, Font.NORMAL, new BaseColor(10,20,60)));
-        qTitle.setSpacingBefore(8); qTitle.setSpacingAfter(6);
-        doc.add(qTitle);
-
-        int totalObt = 0, totalMax = 0;
-        int qIdx = 0;
-        for (QuestionResult qr : questions) {
-            qIdx++;
-            int mo  = qr.getMarksObtained();
-            int mxq = qr.getMaxMarks();
-            totalObt += mo; totalMax += mxq;
-            boolean skipped = qr.isNotAttempted();
-            double  qpct    = mxq > 0 ? mo * 100.0 / mxq : 0;
-            BaseColor qBg   = skipped ? new BaseColor(248,248,248)
-                             : mo == mxq ? cGreen : mo == 0 ? cRed : cAmber;
-
-            PdfPTable qCard = new PdfPTable(1);
-            qCard.setWidthPercentage(100);
-            qCard.setSpacingBefore(5);
-
-            PdfPCell card = new PdfPCell();
-            card.setBackgroundColor(qBg);
-            card.setBorderColor(cLine);
-            card.setBorderWidth(0.5f);
-            card.setPadding(8);
-
-            // Q header: Q1 [1/1] CORRECT
-            String statusText = skipped ? "NOT ATTEMPTED"
-                : mo == mxq ? "FULL MARKS" : mo == 0 ? "INCORRECT" : "PARTIAL";
-            BaseColor statusColor = skipped ? new BaseColor(120,120,120)
-                : mo == mxq ? new BaseColor(0,140,60)
-                : mo == 0   ? new BaseColor(180,30,30)
-                :             new BaseColor(160,110,0);
-
-            Font fStatus = new Font(bfB, 8, Font.NORMAL, statusColor);
-            Chunk qLabel  = new Chunk("Q" + qr.getQuestionNumber() + "  ", fQNum);
-            Chunk qScore  = new Chunk("[" + mo + "/" + mxq + " marks]  ", new Font(bfB, 9, Font.NORMAL, new BaseColor(60,60,80)));
-            Chunk qStatus = new Chunk(statusText, fStatus);
-            Paragraph qHeader = new Paragraph();
-            qHeader.add(qLabel); qHeader.add(qScore); qHeader.add(qStatus);
-            card.addElement(qHeader);
-
-            // Question text
-            if (qr.getQuestionText() != null && !qr.getQuestionText().isBlank()
-                    && !qr.getQuestionText().startsWith("Question ")) {
-                Paragraph qText = new Paragraph("Question: " + qr.getQuestionText(), fQText);
-                qText.setSpacingBefore(4);
-                card.addElement(qText);
-            }
-
-            // Student's answer
-            String ans = safe(qr.getStudentAnswer(), "—");
-            if (!skipped && !ans.equals("—") && !ans.equals("Not found") && !ans.equals("Evaluation failed.")) {
-                Paragraph ansLbl = new Paragraph("Student's Answer:", fLabel);
-                ansLbl.setSpacingBefore(4);
-                card.addElement(ansLbl);
-                Paragraph ansP = new Paragraph(ans, fQBody);
-                card.addElement(ansP);
-            }
-
-            // Feedback
-            String fb = safe(qr.getFeedback(), "");
-            if (!fb.isBlank() && !fb.equals("Not attempted.")) {
-                Paragraph fbLbl = new Paragraph("Evaluator's Feedback:", fLabel);
-                fbLbl.setSpacingBefore(4);
-                card.addElement(fbLbl);
-                Paragraph fbP = new Paragraph(fb, fFB);
-                card.addElement(fbP);
-            }
-
-            if (skipped) {
-                Paragraph skipP = new Paragraph("This question was not attempted by the student.", fFB);
-                skipP.setSpacingBefore(4);
-                card.addElement(skipP);
-            }
-
-            qCard.addCell(card);
-            doc.add(qCard);
-        }
-
-        // ── Total row ──────────────────────────────────────────────
-        addHRule(doc, cLine);
-        PdfPTable totalRow = new PdfPTable(2);
-        totalRow.setWidthPercentage(100);
-        totalRow.setSpacingBefore(4);
-
-        PdfPCell tLbl = new PdfPCell(new Phrase("TOTAL SCORE", new Font(bfB, 11, Font.NORMAL, new BaseColor(20,30,60))));
-        tLbl.setBorder(0); tLbl.setPadding(6);
-        totalRow.addCell(tLbl);
-
-        Font fTotScore = new Font(bfB, 14, Font.NORMAL, new BaseColor(0, 100, 200));
-        PdfPCell tVal = new PdfPCell(new Phrase(
-            totalObt + " / " + totalMax + "   (" + String.format("%.1f", (totalMax>0?(totalObt*100.0/totalMax):0)) + "%)",
-            fTotScore));
-        tVal.setBorder(0); tVal.setPadding(6);
-        tVal.setHorizontalAlignment(Element.ALIGN_RIGHT);
-        totalRow.addCell(tVal);
-        doc.add(totalRow);
     }
 
-    // ─── HELPERS ────────────────────────────────────────────────────
-
-    private void addHRule(Document doc, BaseColor color) throws DocumentException {
-        LineSeparator ls = new LineSeparator();
-        ls.setLineColor(color); ls.setLineWidth(0.5f);
-        doc.add(new Chunk(ls));
+    private String[][] appendRow(String[][] arr, String[] row) {
+        String[][] newArr = new String[arr.length + 1][];
+        System.arraycopy(arr, 0, newArr, 0, arr.length);
+        newArr[arr.length] = row;
+        return newArr;
     }
-
-    private void addInfoCell(PdfPTable t, String label, Font fLabel, Font fVal, String value) {
-        PdfPCell lc = new PdfPCell(new Phrase(label, fLabel));
-        lc.setBorder(0); lc.setPadding(4); lc.setPaddingBottom(2);
-        t.addCell(lc);
-        PdfPCell vc = new PdfPCell(new Phrase(value, fVal));
-        vc.setBorder(0); vc.setPadding(4); vc.setPaddingBottom(2);
-        t.addCell(vc);
-    }
-
     private String safe(String s, String def) {
         return (s != null && !s.isBlank()) ? s.trim() : def;
     }
 
-    // ─── HEADER/FOOTER ──────────────────────────────────────────────
-
-    private static class HeaderFooter extends PdfPageEventHelper {
+    // ── Page footer ─────────────────────────────────────────────────
+    private static class Footer extends PdfPageEventHelper {
         private final Submission sub;
-        HeaderFooter(Submission s) { this.sub = s; }
+        Footer(Submission s) { this.sub = s; }
 
         @Override
         public void onEndPage(PdfWriter writer, Document document) {
             try {
                 PdfContentByte cb = writer.getDirectContent();
                 BaseFont bf = BaseFont.createFont(BaseFont.HELVETICA, BaseFont.CP1252, false);
-
-                // Footer line
-                cb.setColorStroke(new BaseColor(200, 210, 230));
-                cb.moveTo(40, 30); cb.lineTo(555, 30); cb.stroke();
-
-                // Footer text
+                cb.setColorStroke(new BaseColor(200, 212, 235));
+                cb.moveTo(45, 30); cb.lineTo(550, 30); cb.stroke();
                 cb.setFontAndSize(bf, 7);
-                cb.setColorFill(new BaseColor(140,150,170));
+                cb.setColorFill(new BaseColor(140, 155, 180));
                 cb.beginText();
+                String sn   = sub.getStudentName()   != null ? sub.getStudentName()   : "";
+                String subj = sub.getQuestionId()    != null ? sub.getQuestionId()    : "";
+                String cls  = sub.getClassName()     != null ? sub.getClassName()     : "";
                 cb.showTextAligned(PdfContentByte.ALIGN_LEFT,
-                    "evalAI Evaluation Report  |  " + safe(sub.getStudentName(),"") + "  |  " + safe(sub.getQuestionId(),""),
-                    40, 20, 0);
+                    "evalAI  |  " + sn + "  |  " + subj + "  |  " + cls, 45, 19, 0);
                 cb.showTextAligned(PdfContentByte.ALIGN_RIGHT,
-                    "Page " + writer.getPageNumber(),
-                    555, 20, 0);
+                    "Page " + writer.getPageNumber(), 550, 19, 0);
                 cb.endText();
             } catch (Exception ignored) {}
-        }
-
-        private String safe(String s, String d) {
-            return (s != null && !s.isBlank()) ? s : d;
         }
     }
 }

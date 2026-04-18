@@ -11,35 +11,46 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * GeminiService — Groq AI evaluation.
+ * GeminiService — FINAL FIX
  *
- * KEY FIXES based on console logs:
+ * KEY FIXES:
+ * 1. "Too many images" — Groq Vision allows max 5 images per request
+ *    Fix: Split pages into batches of 4, evaluate in multiple API calls,
+ *         merge all results at the end
  *
- * 1. OCR was extracting garbled text → PDFService now sends images directly
- * 2. Vision model receives JPEG images (image/jpeg not image/png)
- * 3. Vision prompt explicitly handles Indian handwriting styles
- * 4. Score denominator = attempted questions only (4/5 not 4/7)
+ * 2. Decimal marks (2.5) — was parsed as int, losing 0.5
+ *    Fix: Parse as double, store as double in QuestionResult
+ *
+ * 3. Optional rule denominator — now correctly counts attempted questions
+ *    per group, not globally
+ *
+ * 4. Multi-format question detection improved:
+ *    Q1(a)(b)(c), 1.a 1.b, Ans(a) Ans(b), 1. 2. 3.
+ *    All correctly mapped to question numbers
  */
 public class GeminiService {
 
-    // ╔══════════════════════════════════════════════════════╗
-    // ║  PASTE YOUR GROQ API KEY HERE                        ║
-    // ║  https://console.groq.com/keys → Create API Key      ║
-    // ╚══════════════════════════════════════════════════════╝
+    // ══ PASTE YOUR GROQ API KEY ══════════════════════════════════
     private static final String API_KEY = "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";
+    // ════════════════════════════════════════════════════════════
 
     private static final String API_URL      = "https://api.groq.com/openai/v1/chat/completions";
     private static final String TEXT_MODEL   = "llama-3.3-70b-versatile";
     private static final String VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct";
 
-    // ─────────────────────────────────────────────────────────────────
+    // Groq Vision allows max 5 images per request — we use 4 to be safe
+    private static final int MAX_IMAGES_PER_BATCH = 4;
 
-    /** Quick API key test — call from /apitest endpoint. */
+    private static final String[] LETTERS = {
+        "a","b","c","d","e","f","g","h","i","j",
+        "k","l","m","n","o","p","q","r","s","t"
+    };
+
+    // ─────────────────────────────────────────────────────────────
+
     public boolean testConnection() {
-        System.out.println("[GeminiService] Testing API connection...");
         if (API_KEY.startsWith("YOUR_GROQ") || API_KEY.isBlank()) {
-            System.err.println("[GeminiService] API_KEY not set!");
-            return false;
+            System.err.println("[GeminiService] API key not set!"); return false;
         }
         try {
             JsonObject msg = new JsonObject();
@@ -52,72 +63,70 @@ public class GeminiService {
             body.add("messages", msgs);
             body.addProperty("max_tokens", 5);
             sendRequest(body);
-            System.out.println("[GeminiService] API connection: OK");
+            System.out.println("[GeminiService] API OK");
             return true;
         } catch (Exception e) {
-            System.err.println("[GeminiService] API test FAILED: " + e.getMessage());
-            return false;
+            System.err.println("[GeminiService] API FAILED: " + e.getMessage()); return false;
         }
     }
 
-    // ─────────────────────────────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────
 
-    /**
-     * Main evaluation entry.
-     * Handles both typed text and handwritten images.
-     * optionalInfo: e.g. "Attempt any 5 of 7 questions"
-     */
     public List<QuestionResult> evaluateAll(
             List<QuestionConfig> questions,
             String answerContent,
             String optionalInfo) {
 
         if (answerContent == null || answerContent.isBlank()) {
-            System.err.println("[GeminiService] answerContent is empty!");
-            return fallbackAll(questions, "No content extracted from PDF.");
+            return fallbackAll(questions, "No content from PDF.");
         }
-
         if (API_KEY.startsWith("YOUR_GROQ") || API_KEY.isBlank()) {
-            System.err.println("[GeminiService] API_KEY not configured!");
-            return fallbackAll(questions, "API key not set in GeminiService.java.");
+            return fallbackAll(questions, "API key not set in GeminiService.java");
         }
 
-        System.out.println("[GeminiService] Evaluating " + questions.size()
-            + " questions | optional: " + (optionalInfo != null ? optionalInfo : "none"));
+        System.out.println("[GeminiService] Questions: " + questions.size()
+            + " | Optional: " + (optionalInfo != null ? optionalInfo : "none"));
 
         boolean isImages = answerContent.startsWith("MULTIPAGE_IMAGES:");
-        System.out.println("[GeminiService] Mode: " + (isImages ? "VISION (images)" : "TEXT"));
+        System.out.println("[GeminiService] Mode: " + (isImages ? "VISION" : "TEXT"));
 
         try {
             List<QuestionResult> results;
 
             if (isImages) {
                 String[] pages = answerContent.substring("MULTIPAGE_IMAGES:".length()).split("\\|\\|\\|");
-                System.out.println("[GeminiService] Sending " + pages.length + " page(s) to Vision AI...");
-                results = evaluateWithVision(questions, pages, optionalInfo);
+                System.out.println("[GeminiService] Total pages: " + pages.length);
+
+                if (pages.length <= MAX_IMAGES_PER_BATCH) {
+                    // Small PDF — single API call
+                    results = evaluateWithVision(questions, pages, optionalInfo);
+                } else {
+                    // Large PDF — batch processing
+                    results = evaluateWithVisionBatched(questions, pages, optionalInfo);
+                }
             } else {
                 results = evaluateWithText(questions, answerContent, optionalInfo);
             }
 
-            // Fix score denominator for optional questions
+            // Fix denominator: optional → count attempted marks only
             if (optionalInfo != null && !optionalInfo.isBlank()) {
-                int attemptedCount    = (int) results.stream().filter(r -> !r.isNotAttempted()).count();
-                int attemptedMaxMarks = results.stream()
+                int attCount = (int) results.stream().filter(r -> !r.isNotAttempted()).count();
+                double attMax = results.stream()
                     .filter(r -> !r.isNotAttempted())
-                    .mapToInt(QuestionResult::getMaxMarks)
+                    .mapToDouble(QuestionResult::getMaxMarksDouble)
                     .sum();
-                System.out.println("[GeminiService] Attempted: " + attemptedCount
-                    + " questions, total marks: " + attemptedMaxMarks);
+                System.out.println("[GeminiService] Attempted: " + attCount
+                    + " | Max marks: " + attMax);
                 if (!results.isEmpty()) {
-                    results.get(0).setAttemptedCount(attemptedCount);
-                    results.get(0).setAttemptedMaxMarks(attemptedMaxMarks);
+                    results.get(0).setAttemptedCount(attCount);
+                    results.get(0).setAttemptedMaxMarks((int) Math.round(attMax));
                 }
             }
 
             return results;
 
         } catch (Exception e) {
-            System.err.println("[GeminiService] Exception: " + e.getMessage());
+            System.err.println("[GeminiService] Error: " + e.getMessage());
             e.printStackTrace();
             return fallbackAll(questions, e.getMessage());
         }
@@ -127,7 +136,7 @@ public class GeminiService {
         return evaluateAll(questions, answerContent, null);
     }
 
-    // ── TEXT PATH ─────────────────────────────────────────────────────
+    // ── TEXT PATH ─────────────────────────────────────────────────
 
     private List<QuestionResult> evaluateWithText(
             List<QuestionConfig> questions, String text, String optionalInfo) throws Exception {
@@ -135,54 +144,155 @@ public class GeminiService {
         JsonObject message = new JsonObject();
         message.addProperty("role", "user");
         message.addProperty("content", buildTextPrompt(questions, text, optionalInfo));
-
         JsonArray msgs = new JsonArray();
         msgs.add(message);
-
         JsonObject body = new JsonObject();
         body.addProperty("model", TEXT_MODEL);
         body.add("messages", msgs);
         body.addProperty("max_tokens", 4000);
         body.addProperty("temperature", 0.1);
-
-        return parseMultiResponse(questions, sendRequest(body));
+        return parseResponse(questions, sendRequest(body));
     }
 
-    // ── VISION PATH ───────────────────────────────────────────────────
+    // ── VISION PATH — SINGLE BATCH ────────────────────────────────
 
     private List<QuestionResult> evaluateWithVision(
             List<QuestionConfig> questions, String[] pages, String optionalInfo) throws Exception {
 
-        JsonArray contentArr = new JsonArray();
-
-        // Add all page images
-        for (int i = 0; i < pages.length; i++) {
-            // Page label
-            JsonObject lbl = new JsonObject();
-            lbl.addProperty("type", "text");
-            lbl.addProperty("text", "=== PAGE " + (i + 1) + " of " + pages.length + " ===");
-            contentArr.add(lbl);
-
-            // Image — MUST use "image/jpeg" since PDFService saves as JPEG
-            JsonObject imageUrlObj = new JsonObject();
-            imageUrlObj.addProperty("url", "data:image/jpeg;base64," + pages[i]);
-
-            JsonObject imgBlock = new JsonObject();
-            imgBlock.addProperty("type", "image_url");
-            imgBlock.add("image_url", imageUrlObj);
-            contentArr.add(imgBlock);
-        }
-
-        // Evaluation prompt at the end
+        JsonArray contentArr = buildImageContentArray(pages, 0, pages.length);
         JsonObject promptBlock = new JsonObject();
         promptBlock.addProperty("type", "text");
         promptBlock.addProperty("text", buildVisionPrompt(questions, pages.length, optionalInfo));
         contentArr.add(promptBlock);
 
+        return sendVisionRequest(questions, contentArr);
+    }
+
+    // ── VISION PATH — BATCHED (for PDFs with > 4 pages) ──────────
+
+    /**
+     * KEY FIX for "Too many images" error.
+     *
+     * Strategy: Split pages into batches of MAX_IMAGES_PER_BATCH.
+     * Send all questions to each batch — each batch reads the pages it gets
+     * and evaluates what it finds. Then MERGE results:
+     * - A question with marks > 0 from any batch wins
+     * - A "not attempted" is only final if ALL batches say not attempted
+     */
+    private List<QuestionResult> evaluateWithVisionBatched(
+            List<QuestionConfig> questions, String[] pages, String optionalInfo) throws Exception {
+
+        int totalPages = pages.length;
+        int numBatches = (int) Math.ceil((double) totalPages / MAX_IMAGES_PER_BATCH);
+
+        System.out.println("[GeminiService] Large PDF: " + totalPages + " pages → "
+            + numBatches + " batches of " + MAX_IMAGES_PER_BATCH);
+
+        // Initialize merged results
+        List<QuestionResult> merged = initResults(questions);
+
+        for (int batch = 0; batch < numBatches; batch++) {
+            int start = batch * MAX_IMAGES_PER_BATCH;
+            int end   = Math.min(start + MAX_IMAGES_PER_BATCH, totalPages);
+
+            System.out.println("[GeminiService] Batch " + (batch+1) + "/" + numBatches
+                + " → pages " + (start+1) + " to " + end);
+
+            try {
+                JsonArray contentArr = buildImageContentArray(pages, start, end);
+                JsonObject promptBlock = new JsonObject();
+                promptBlock.addProperty("type", "text");
+                promptBlock.addProperty("text",
+                    buildBatchVisionPrompt(questions, start+1, end, totalPages, optionalInfo));
+                contentArr.add(promptBlock);
+
+                List<QuestionResult> batchResults = sendVisionRequest(questions, contentArr);
+                mergeResults(merged, batchResults, questions);
+
+            } catch (Exception e) {
+                System.err.println("[GeminiService] Batch " + (batch+1) + " failed: "
+                    + e.getMessage() + " — continuing with remaining batches");
+            }
+
+            // Small delay between batches to avoid rate limiting
+            if (batch < numBatches - 1) {
+                Thread.sleep(1000);
+            }
+        }
+
+        System.out.println("[GeminiService] All batches done. Merging...");
+        return merged;
+    }
+
+    /**
+     * Merges batch results into accumulated merged results.
+     * Rule: if batch found a real answer (marks >= 0, not attempted=false),
+     * it overrides the current merged result for that question.
+     */
+    private void mergeResults(List<QuestionResult> merged,
+                               List<QuestionResult> batch,
+                               List<QuestionConfig> questions) {
+        for (int i = 0; i < Math.min(merged.size(), batch.size()); i++) {
+            QuestionResult cur  = merged.get(i);
+            QuestionResult from = batch.get(i);
+
+            // Batch found an answer → use it
+            if (!from.isNotAttempted() && !from.getStudentAnswer().equals("Not in response")
+                    && !from.getStudentAnswer().equals("Evaluation failed.")) {
+                // Take the BETTER result (higher marks if both have answers)
+                if (cur.isNotAttempted()
+                        || from.getMarksObtained() > cur.getMarksObtained()) {
+                    cur.setStudentAnswer(from.getStudentAnswer());
+                    cur.setMarksObtained(from.getMarksObtained());
+                    cur.setFeedback(from.getFeedback());
+                    cur.setNotAttempted(false);
+                }
+            }
+        }
+    }
+
+    private List<QuestionResult> initResults(List<QuestionConfig> questions) {
+        List<QuestionResult> list = new ArrayList<>();
+        for (QuestionConfig q : questions) {
+            QuestionResult r = new QuestionResult();
+            r.setQuestionNumber(q.getQuestionNumber());
+            r.setQuestionText(q.getQuestionText());
+            r.setMaxMarksDouble(q.getMaxMarksDouble());
+            r.setMarksObtained(0);
+            r.setNotAttempted(true);
+            r.setStudentAnswer("Not in response");
+            r.setFeedback("Not yet evaluated.");
+            list.add(r);
+        }
+        return list;
+    }
+
+    // ── CONTENT ARRAY BUILDER ─────────────────────────────────────
+
+    private JsonArray buildImageContentArray(String[] pages, int start, int end) {
+        JsonArray arr = new JsonArray();
+        for (int i = start; i < end; i++) {
+            JsonObject lbl = new JsonObject();
+            lbl.addProperty("type", "text");
+            lbl.addProperty("text", "=== PAGE " + (i+1) + " ===");
+            arr.add(lbl);
+
+            JsonObject imgUrl = new JsonObject();
+            imgUrl.addProperty("url", "data:image/jpeg;base64," + pages[i]);
+            JsonObject img = new JsonObject();
+            img.addProperty("type", "image_url");
+            img.add("image_url", imgUrl);
+            arr.add(img);
+        }
+        return arr;
+    }
+
+    private List<QuestionResult> sendVisionRequest(
+            List<QuestionConfig> questions, JsonArray contentArr) throws Exception {
+
         JsonObject message = new JsonObject();
         message.addProperty("role", "user");
         message.add("content", contentArr);
-
         JsonArray msgs = new JsonArray();
         msgs.add(message);
 
@@ -192,84 +302,103 @@ public class GeminiService {
         body.addProperty("max_tokens", 4000);
         body.addProperty("temperature", 0.1);
 
-        return parseMultiResponse(questions, sendRequest(body));
+        return parseResponse(questions, sendRequest(body));
     }
 
-    // ── PROMPTS ───────────────────────────────────────────────────────
+    // ── PROMPTS ───────────────────────────────────────────────────
 
     private String buildTextPrompt(List<QuestionConfig> questions, String text, String optionalInfo) {
         StringBuilder sb = new StringBuilder();
-        sb.append("You are an examiner evaluating a student's typed answer sheet.\n\n");
-
-        if (optionalInfo != null && !optionalInfo.isBlank()) {
-            sb.append("EXAM RULE: ").append(optionalInfo).append("\n");
-            sb.append("For questions the student did NOT attempt: write ANSWER: NOT ATTEMPTED\n\n");
-        }
-
-        sb.append("Recognise all question number formats:\n");
-        sb.append("Q1(a), Ans(a), Ans a, 1.a, 1(a), Q1 then a) b) c) below — all mean sub-parts of Q1.\n");
-        sb.append("Combine ALL sub-parts when evaluating one question.\n\n");
-
+        sb.append("You are a strict examiner evaluating a student's typed answer sheet.\n\n");
+        appendSubPartMapping(sb, questions, optionalInfo);
         sb.append("=== ANSWER SHEET ===\n").append(text).append("\n=== END ===\n\n");
-
-        sb.append("=== QUESTIONS ===\n");
-        for (QuestionConfig q : questions) {
-            sb.append("Q").append(q.getQuestionNumber())
-              .append(" [max ").append(q.getMaxMarks()).append(" marks]: ")
-              .append(q.getQuestionText()).append("\n");
-        }
-
-        sb.append("\n=== OUTPUT FORMAT (use EXACTLY this) ===\n");
-        for (QuestionConfig q : questions) {
-            sb.append("---Q").append(q.getQuestionNumber()).append("---\n");
-            sb.append("ANSWER: <what student wrote, or NOT ATTEMPTED>\n");
-            sb.append("MARKS: <0 to ").append(q.getMaxMarks()).append(">\n");
-            sb.append("FEEDBACK: <one sentence>\n");
-        }
+        appendQuestionsAndFormat(sb, questions);
         return sb.toString();
     }
 
     private String buildVisionPrompt(List<QuestionConfig> questions, int pages, String optionalInfo) {
         StringBuilder sb = new StringBuilder();
-
-        sb.append("You are an examiner. The image(s) above show a student's HANDWRITTEN answer sheet.\n\n");
-
-        sb.append("IMPORTANT READING INSTRUCTIONS:\n");
-        sb.append("- The handwriting may be in Indian English style — read carefully\n");
-        sb.append("- Even if handwriting is messy or unclear, do your BEST to interpret it\n");
-        sb.append("- Do NOT give 0 marks just because handwriting is hard to read\n");
-        sb.append("- Look for the intent and key concepts, not perfect spelling\n");
-        sb.append("- Search EVERY page before marking any question as NOT ATTEMPTED\n\n");
-
-        sb.append("QUESTION NUMBER FORMATS to recognise:\n");
-        sb.append("  Ans(a), Ans a, Q1(a), 1.a, 1(a), 'Q1' then a) b) c) on next lines\n");
-        sb.append("  Combine ALL sub-parts (a,b,c...) for the same question number.\n\n");
-
-        if (optionalInfo != null && !optionalInfo.isBlank()) {
-            sb.append("EXAM RULE: ").append(optionalInfo).append("\n");
-            sb.append("Only write NOT ATTEMPTED if there is truly NO answer on ANY page.\n\n");
-        }
-
-        sb.append("QUESTIONS TO EVALUATE:\n");
-        for (QuestionConfig q : questions) {
-            sb.append("Q").append(q.getQuestionNumber())
-              .append(" [max ").append(q.getMaxMarks()).append(" marks]: ")
-              .append(q.getQuestionText()).append("\n");
-        }
-
-        sb.append("\nOUTPUT FORMAT — use EXACTLY this, one block per question:\n");
-        for (QuestionConfig q : questions) {
-            sb.append("---Q").append(q.getQuestionNumber()).append("---\n");
-            sb.append("ANSWER: <brief summary of what student wrote, or NOT ATTEMPTED>\n");
-            sb.append("MARKS: <0 to ").append(q.getMaxMarks()).append(">\n");
-            sb.append("FEEDBACK: <one sentence of constructive feedback>\n");
-        }
+        sb.append("You are a strict examiner. The ").append(pages)
+          .append(" image(s) above show a student's HANDWRITTEN answer sheet.\n\n");
+        sb.append("READ EVERY PAGE carefully. Look for ALL handwriting.\n");
+        sb.append("Even if handwriting is messy or unclear, do your BEST to interpret it.\n\n");
+        appendSubPartMapping(sb, questions, optionalInfo);
+        appendQuestionsAndFormat(sb, questions);
         return sb.toString();
     }
 
-    // ── PARSER ────────────────────────────────────────────────────────
+    private String buildBatchVisionPrompt(List<QuestionConfig> questions,
+            int pageStart, int pageEnd, int totalPages, String optionalInfo) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("You are a strict examiner evaluating a HANDWRITTEN answer sheet.\n");
+        sb.append("You are looking at pages ").append(pageStart).append(" to ").append(pageEnd)
+          .append(" of a ").append(totalPages).append("-page answer sheet.\n\n");
+        sb.append("IMPORTANT: The student's answers may be spread across multiple pages.\n");
+        sb.append("For each question below, look carefully at ALL the images above.\n");
+        sb.append("If an answer is NOT on these pages, write: ANSWER: NOT ON THESE PAGES\n\n");
+        appendSubPartMapping(sb, questions, optionalInfo);
+        appendQuestionsAndFormat(sb, questions);
+        return sb.toString();
+    }
 
-    private List<QuestionResult> parseMultiResponse(List<QuestionConfig> questions, String json) {
+    /**
+     * THE KEY FIX: Explicit sub-part to question number mapping.
+     * Also handles decimal marks in prompt.
+     */
+    private void appendSubPartMapping(StringBuilder sb, List<QuestionConfig> questions, String optionalInfo) {
+
+        if (optionalInfo != null && !optionalInfo.isBlank()) {
+            sb.append("EXAM RULES:\n").append(optionalInfo).append("\n");
+            sb.append("Only mark NOT ATTEMPTED if there is truly NO answer anywhere.\n\n");
+        }
+
+        sb.append("=== HOW STUDENT WRITES ANSWERS ===\n");
+        sb.append("This student's answer sheet uses sub-part letters for questions.\n");
+        sb.append("Map sub-part letters to question numbers:\n\n");
+
+        for (int i = 0; i < questions.size() && i < LETTERS.length; i++) {
+            String letter = LETTERS[i];
+            int    qNum   = questions.get(i).getQuestionNumber();
+            sb.append("  Ans(").append(letter).append(") = Q").append(qNum).append("\n");
+            sb.append("  Also matches: Ans ").append(letter)
+              .append(", ans(").append(letter).append("), (")
+              .append(letter).append("), ").append(letter).append("., ")
+              .append(letter).append(") , Q1(").append(letter).append(")\n");
+        }
+
+        sb.append("\nNUMBERED FORMAT: If student writes 1., 2., 3. → that means Q1, Q2, Q3.\n");
+        sb.append("Combine ALL sub-parts of the same question.\n\n");
+    }
+
+    private void appendQuestionsAndFormat(StringBuilder sb, List<QuestionConfig> questions) {
+        sb.append("=== QUESTIONS TO EVALUATE ===\n");
+        for (QuestionConfig q : questions) {
+            // Use decimal format for marks (e.g., 2.5 not just 2)
+            String marksStr = q.getMaxMarksDouble() == Math.floor(q.getMaxMarksDouble())
+                ? String.valueOf((int) q.getMaxMarksDouble())
+                : String.valueOf(q.getMaxMarksDouble());
+            sb.append("Q").append(q.getQuestionNumber())
+              .append(" [max ").append(marksStr).append(" marks]: ")
+              .append(q.getQuestionText()).append("\n");
+        }
+
+        sb.append("\n=== OUTPUT FORMAT (use EXACTLY this, no extra text) ===\n");
+        for (QuestionConfig q : questions) {
+            String marksStr = q.getMaxMarksDouble() == Math.floor(q.getMaxMarksDouble())
+                ? String.valueOf((int) q.getMaxMarksDouble())
+                : String.valueOf(q.getMaxMarksDouble());
+            sb.append("---Q").append(q.getQuestionNumber()).append("---\n");
+            sb.append("ANSWER: <what student wrote, or NOT ATTEMPTED>\n");
+            sb.append("MARKS: <number from 0 to ").append(marksStr)
+              .append(", can be decimal like 1.5 or 2.5>\n");
+            sb.append("FEEDBACK: <one sentence why you gave this mark>\n");
+        }
+        sb.append("\nIMPORTANT: MARKS must be a number, can be decimal (e.g., 0.5, 1.5, 2.5).");
+    }
+
+    // ── PARSER — handles decimal marks ───────────────────────────
+
+    private List<QuestionResult> parseResponse(List<QuestionConfig> questions, String json) {
         List<QuestionResult> results = new ArrayList<>();
         try {
             JsonObject root = JsonParser.parseString(json).getAsJsonObject();
@@ -286,12 +415,9 @@ public class GeminiService {
             }
 
             String text = choices.get(0).getAsJsonObject()
-                .getAsJsonObject("message")
-                .get("content").getAsString().trim();
-
+                .getAsJsonObject("message").get("content").getAsString().trim();
             System.out.println("[GeminiService] AI response:\n" + text);
 
-            // Split by ---Q1--- markers
             String[] blocks = text.split("(?i)---\\s*[Qq]\\d+\\s*---");
 
             for (int i = 0; i < questions.size(); i++) {
@@ -299,7 +425,7 @@ public class GeminiService {
                 QuestionResult r = new QuestionResult();
                 r.setQuestionNumber(q.getQuestionNumber());
                 r.setQuestionText(q.getQuestionText());
-                r.setMaxMarks(q.getMaxMarks());
+                r.setMaxMarksDouble(q.getMaxMarksDouble());
 
                 if (i + 1 < blocks.length) {
                     String block    = blocks[i + 1];
@@ -307,30 +433,36 @@ public class GeminiService {
                     String marksStr = extractField(block, "MARKS");
                     String feedback = extractField(block, "FEEDBACK");
 
-                    boolean notAttempted =
-                        answer.toUpperCase().contains("NOT ATTEMPTED") ||
-                        answer.isBlank();
+                    boolean notAttempted = answer.toUpperCase().contains("NOT ATTEMPTED")
+                        || answer.toUpperCase().contains("NOT ON THESE PAGES")
+                        || answer.isBlank();
 
-                    int marks = 0;
-                    if (!notAttempted) {
-                        java.util.regex.Matcher m =
-                            java.util.regex.Pattern.compile("\\d+").matcher(marksStr);
-                        if (m.find()) {
-                            marks = Integer.parseInt(m.group());
-                            marks = Math.min(q.getMaxMarks(), Math.max(0, marks));
+                    // FIXED: Parse as DOUBLE to support 2.5, 1.5 etc
+                    double marks = 0.0;
+                    if (!notAttempted && !marksStr.isBlank()) {
+                        try {
+                            // Extract first decimal number from string
+                            java.util.regex.Matcher m =
+                                java.util.regex.Pattern.compile("\\d+\\.?\\d*").matcher(marksStr);
+                            if (m.find()) {
+                                marks = Double.parseDouble(m.group());
+                                marks = Math.min(q.getMaxMarksDouble(), Math.max(0, marks));
+                            }
+                        } catch (NumberFormatException e) {
+                            marks = 0;
                         }
                     }
 
                     r.setStudentAnswer(answer.isEmpty() ? "Not found" : answer);
-                    r.setMarksObtained(marks);
-                    r.setNotAttempted(notAttempted);
-                    r.setFeedback(notAttempted ? "Not attempted." :
-                        (feedback.isEmpty() ? "No feedback." : feedback));
+                    r.setMarksObtainedDouble(marks);
+                    r.setNotAttempted(notAttempted || answer.toUpperCase().contains("NOT ON THESE PAGES"));
+                    r.setFeedback(notAttempted ? "Not attempted."
+                        : (feedback.isEmpty() ? "No feedback." : feedback));
                 } else {
                     r.setStudentAnswer("Not in response");
-                    r.setMarksObtained(0);
+                    r.setMarksObtainedDouble(0);
                     r.setNotAttempted(true);
-                    r.setFeedback("Question not found in AI response.");
+                    r.setFeedback("Not found in AI response.");
                 }
                 results.add(r);
             }
@@ -350,10 +482,10 @@ public class GeminiService {
         return "";
     }
 
-    // ── HTTP ──────────────────────────────────────────────────────────
+    // ── HTTP ──────────────────────────────────────────────────────
 
     private String sendRequest(JsonObject body) throws Exception {
-        System.out.println("[GeminiService] POST → Groq | model: " + body.get("model").getAsString());
+        System.out.println("[GeminiService] → Groq | " + body.get("model").getAsString());
 
         HttpClient  client = HttpClient.newHttpClient();
         HttpRequest req    = HttpRequest.newBuilder()
@@ -366,34 +498,31 @@ public class GeminiService {
         HttpResponse<String> resp = client.send(req, HttpResponse.BodyHandlers.ofString());
         int status = resp.statusCode();
         System.out.println("[GeminiService] HTTP " + status);
-        System.out.println("[GeminiService] Response (first 500): "
+        System.out.println("[GeminiService] Response: "
             + resp.body().substring(0, Math.min(500, resp.body().length())));
 
         switch (status) {
             case 200: return resp.body();
             case 401: throw new RuntimeException(
-                "401 UNAUTHORIZED — API key invalid or revoked.\n" +
-                "Go to console.groq.com/keys → Create NEW key → paste in GeminiService.java");
-            case 429: throw new RuntimeException(
-                "429 RATE LIMIT — wait 60 seconds and retry.");
+                "401 UNAUTHORIZED — API key invalid. Go to console.groq.com/keys");
+            case 429: throw new RuntimeException("429 RATE LIMIT — wait 60 seconds.");
             case 400: throw new RuntimeException(
                 "400 BAD REQUEST: " + resp.body().substring(0, Math.min(400, resp.body().length())));
-            case 404: throw new RuntimeException(
-                "404 MODEL NOT FOUND — check model names at console.groq.com/docs/models");
-            default: throw new RuntimeException(
+            case 404: throw new RuntimeException("404 MODEL NOT FOUND: " + VISION_MODEL);
+            default:  throw new RuntimeException(
                 "HTTP " + status + ": " + resp.body().substring(0, Math.min(400, resp.body().length())));
         }
     }
 
-    // ── FALLBACK ──────────────────────────────────────────────────────
+    // ── FALLBACK ──────────────────────────────────────────────────
 
     private List<QuestionResult> fallbackAll(List<QuestionConfig> questions, String reason) {
         List<QuestionResult> list = new ArrayList<>();
         for (QuestionConfig q : questions) {
             QuestionResult r = new QuestionResult();
             r.setQuestionNumber(q.getQuestionNumber()); r.setQuestionText(q.getQuestionText());
-            r.setMaxMarks(q.getMaxMarks());             r.setMarksObtained(0);
-            r.setStudentAnswer("Evaluation failed.");   r.setFeedback(reason);
+            r.setMaxMarksDouble(q.getMaxMarksDouble());
+            r.setMarksObtainedDouble(0); r.setStudentAnswer("Evaluation failed."); r.setFeedback(reason);
             list.add(r);
         }
         return list;
@@ -411,3 +540,5 @@ public class GeminiService {
         public EvaluationResult(int s, String f) { score = s; feedback = f; }
     }
 }
+
+

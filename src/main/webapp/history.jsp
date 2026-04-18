@@ -285,8 +285,31 @@
     for(Submission s:submissions){
       idx++;
       List<QuestionResult> qrs = qrDAO.getBySubmission(s.getId());
-      int sc  = s.getScore()!=null           ? s.getScore()           : 0;
-      int mx  = s.getDisplayMaxMarks()!=null  ? s.getDisplayMaxMarks() : (sc>0?sc:1);
+      // FIXED: Always calculate actual score and max from question_results
+      // This ensures OM's 5/5 shows correctly even if DB has wrong 0/1
+      int scFromQR  = 0;
+      int mxFromQR  = 0;
+      int mxAttQR   = 0; // max marks of attempted questions only
+      for (QuestionResult qr4 : qrs) {
+        scFromQR += qr4.getMarksObtained();
+        mxFromQR += qr4.getMaxMarks();
+        if (!qr4.isNotAttempted()) mxAttQR += qr4.getMaxMarks();
+      }
+      // Determine actual score
+      int storedSc  = s.getScore() != null ? s.getScore() : 0;
+      int storedMax = s.getDisplayMaxMarks() != null ? s.getDisplayMaxMarks() : 0;
+      // Use question_results if we have them; else fall back to stored values
+      int sc, mx;
+      if (mxFromQR > 0) {
+        sc = scFromQR; // always use Q-results score
+        // For optional questions, use attempted max; otherwise total max
+        boolean hasOpt = (s.getOptionalRule() != null && !s.getOptionalRule().isBlank());
+        mx = (hasOpt && mxAttQR > 0) ? mxAttQR : mxFromQR;
+      } else {
+        // No question_results — use stored values
+        sc = storedSc;
+        mx = (storedMax > 0 && storedMax >= sc) ? storedMax : (sc > 0 ? sc : 1);
+      }
       String sn   = (s.getStudentName()!=null   && !s.getStudentName().isBlank())   ? s.getStudentName()   : "Unknown Student";
       String sri  = (s.getStudentRollId()!=null && !s.getStudentRollId().isBlank()) ? s.getStudentRollId() : "—";
       String cls  = (s.getClassName()!=null     && !s.getClassName().isBlank())     ? s.getClassName()     : "—";
