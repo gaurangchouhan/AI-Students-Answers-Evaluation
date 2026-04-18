@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Create Account — evalAI</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<nav class="navbar">
+  <a href="login.html" class="nav-brand"><span class="brand-c">eval</span><span class="brand-t">AI</span></a>
+</nav>
+<main class="auth-page">
+<div class="auth-wrap au">
+  <div class="auth-logo auth-logo--signup">&#10024;</div>
+  <h1 class="auth-title">Create Account</h1>
+  <p class="auth-sub">Register as a teacher to start evaluating</p>
+  <div id="msg"></div>
+  <div class="auth-card">
+    <form id="signupForm" novalidate>
+      <div class="form-group">
+        <label class="form-label">Full Name</label>
+        <input class="form-input" type="text" id="fullName" placeholder="Your full name" autocomplete="name">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Email Address</label>
+        <input class="form-input" type="text" id="email" placeholder="you@school.com" autocomplete="email">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password</label>
+        <div class="pw-wrap">
+          <input class="form-input" type="password" id="password" placeholder="Minimum 6 characters" autocomplete="new-password">
+          <button type="button" class="pw-toggle" id="pwToggle">&#128065;</button>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-violet btn-full" id="submitBtn">Create Account &rarr;</button>
+    </form>
+    <div class="auth-divider">or</div>
+    <p class="auth-switch" style="margin-top:0">Already have an account? <a href="login.html">Sign in</a></p>
+  </div>
+</div>
+</main>
+<script>
+const er=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const M=document.getElementById('msg');
+const B=document.getElementById('submitBtn');
+document.getElementById('pwToggle').addEventListener('click',function(){
+  var p=document.getElementById('password');
+  p.type=p.type==='password'?'text':'password';
+  this.textContent=p.type==='password'?'\u{1F441}':'\u{1F648}';
+});
+document.getElementById('signupForm').addEventListener('submit',async function(e){
+  e.preventDefault(); M.innerHTML='';
+  var fn=document.getElementById('fullName').value.trim();
+  var em=document.getElementById('email').value.trim();
+  var pw=document.getElementById('password').value;
+  if(!fn){showErr('Full name is required.');return;}
+  if(!em){showErr('Email is required.');return;}
+  if(!er.test(em)){showErr('Please enter a valid email address.');return;}
+  if(pw.length<6){showErr('Password must be at least 6 characters.');return;}
+  B.disabled=true; B.innerHTML='<span class="spinner"></span> Creating account...';
+  try{
+    var r=await fetch('signup',{method:'POST',body:new URLSearchParams({fullName:fn,email:em,password:pw}),redirect:'follow'});
+    var url=r.url||'';
+    if(url.includes('error=exists')){showErr('This email is already registered.');}
+    else if(url.includes('error=failed')){showErr('Registration failed. Please try again.');}
+    else if(url.includes('error=empty')){showErr('Please fill in all fields.');}
+    else{M.innerHTML='<div class="alert alert-success">&#10003; Account created! Redirecting...</div>';setTimeout(function(){window.location.href='login.html?success=registered';},1500);}
+  }catch(err){showErr('Cannot connect. Is Tomcat running?');}
+  finally{B.disabled=false;B.innerHTML='Create Account &rarr;';}
+});
+function showErr(m){M.innerHTML='<div class="alert alert-error">&#9888; '+m+'</div>';}
+var p=new URLSearchParams(location.search);
+if(p.get('error')==='exists')showErr('This email is already registered.');
+if(p.get('error')==='failed')showErr('Registration failed. Please try again.');
+</script>
+</body>
+</html>

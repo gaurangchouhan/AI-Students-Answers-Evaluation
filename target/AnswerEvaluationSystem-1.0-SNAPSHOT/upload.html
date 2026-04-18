@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Evaluate Answer Sheet — evalAI</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+.opt-row { display:flex; align-items:center; gap:.8rem; padding:.8rem 1rem; background:rgba(255,171,64,0.06); border:1px solid rgba(255,171,64,0.18); border-radius:var(--r-sm); margin-bottom:.8rem; cursor:pointer; }
+.opt-row:hover { background:rgba(255,171,64,0.10); }
+.tog-sw { width:38px;height:20px;border-radius:50px;background:var(--border);position:relative;flex-shrink:0;transition:background .25s; }
+.tog-sw.on { background:var(--amber); }
+.tog-kn { width:14px;height:14px;border-radius:50%;background:#fff;position:absolute;top:3px;left:3px;transition:left .25s; }
+.tog-sw.on .tog-kn { left:21px; }
+.opt-inputs { display:none; gap:.7rem; padding:.9rem; background:rgba(255,171,64,0.04); border:1px solid rgba(255,171,64,0.14); border-radius:var(--r-sm); margin-bottom:.6rem; }
+.opt-inputs.show { display:grid; grid-template-columns:1fr 1fr 2fr; }
+.opt-prev { grid-column:1/-1; font-size:.8rem; color:var(--amber); padding:.4rem .6rem; background:rgba(255,171,64,0.06); border-radius:5px; display:none; }
+.opt-prev.show { display:block; }
+.per-sec-opt { font-size:.78rem; color:var(--muted); margin-top:.5rem; }
+.pass-row { display:flex; align-items:center; gap:.8rem; padding:.7rem 1rem; background:rgba(68,138,255,0.06); border:1px solid rgba(68,138,255,0.15); border-radius:var(--r-sm); margin-bottom:.8rem; }
+.pass-row label { font-family:var(--syne);font-size:.82rem;font-weight:700;color:var(--blue);flex-shrink:0; }
+.pass-row .form-input { max-width:100px;margin:0; }
+.badge-optional { display:inline-flex;align-items:center;gap:.3rem;background:rgba(255,171,64,0.12);border:1px solid rgba(255,171,64,0.25);border-radius:50px;padding:.2rem .6rem;font-size:.72rem;color:var(--amber);font-weight:600; }
+</style>
+</head>
+<body>
+<nav class="navbar">
+  <a href="dashboard.jsp" class="nav-brand"><span class="brand-c">eval</span><span class="brand-t">AI</span></a>
+  <ul class="nav-links">
+    <li><a href="dashboard.jsp">Dashboard</a></li>
+    <li><a href="upload.html" class="active">Upload</a></li>
+    <li><a href="history">History</a></li>
+    <li><a href="profile.jsp">Profile</a></li>
+    <li><a href="logout">Logout</a></li>
+  </ul>
+  <span class="nav-spacer"></span>
+  <a href="profile.jsp" class="nav-avatar">T</a>
+</nav>
+
+<div id="loadOverlay" class="loading-overlay" style="display:none">
+  <div class="spinner" style="width:44px;height:44px;border-width:3px;color:var(--cyan)"></div>
+  <div class="loading-text">AI is scanning all pages...</div>
+  <p style="color:var(--muted);font-size:.85rem;margin-top:.5rem">May take 30–90 seconds &bull; Scanning every page thoroughly</p>
+</div>
+
+<main class="upload-page">
+<div class="upload-wrap">
+  <a href="dashboard.jsp" class="back-link au">&larr; Dashboard</a>
+  <h1 class="page-title au d1">Evaluate Answer Sheet</h1>
+  <p class="page-sub au d1">Upload question paper + answer sheet &bull; AI scans every page &bull; Any PDF size</p>
+  <div id="alertBox"></div>
+
+  <div class="step-dots au d2">
+    <div class="step-dot active" id="dot1"></div>
+    <div class="step-dot" id="dot2"></div>
+    <div class="step-dot" id="dot3"></div>
+  </div>
+  <div class="step-pills au d2">
+    <span class="step-pill active" id="pill1">(1) Student &amp; Class</span>
+    <span class="step-pill" id="pill2">(2) Upload PDFs</span>
+    <span class="step-pill" id="pill3">(3) Questions &amp; Marks</span>
+  </div>
+
+  <form action="upload" method="post" enctype="multipart/form-data" id="mainForm">
+    <input type="hidden" name="questionDataJson" id="questionDataJson">
+    <input type="hidden" name="optionalRule"     id="optionalRuleField">
+
+    <!-- ══ STEP 1 ══ -->
+    <div class="step-panel au d3" id="panel1">
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:.8rem">
+        <div class="form-group">
+          <label class="form-label">Student Name <span style="color:var(--muted);font-weight:400;text-transform:none;font-size:.72rem">(optional)</span></label>
+          <input class="form-input" type="text" name="studentName" id="studentName" placeholder="e.g. Riya Sharma">
+        </div>
+        <div class="form-group">
+          <label class="form-label">Roll ID <span style="color:var(--muted);font-weight:400;text-transform:none;font-size:.72rem">(optional)</span></label>
+          <input class="form-input" type="text" name="studentRollId" id="studentRollId" placeholder="e.g. CS2024-045">
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:.8rem">
+        <div class="form-group">
+          <label class="form-label">Class / Section</label>
+          <input class="form-input" type="text" name="className" id="className" placeholder="e.g. BCA-3A, CS-2B" required>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Subject</label>
+          <input class="form-input" type="text" name="subject" id="subject" placeholder="e.g. Mathematics" required>
+        </div>
+      </div>
+
+      <!-- Passing marks -->
+      <div class="pass-row">
+        <label>Passing Marks:</label>
+        <input class="form-input" type="number" name="passingMarks" id="passingMarks" min="0" max="500" placeholder="0 = not set">
+        <span style="font-size:.8rem;color:var(--muted)">Leave 0 if you don't want pass/fail evaluation</span>
+      </div>
+
+      <!-- Remembered student banner -->
+      <div id="studentBanner" class="student-banner" style="display:none">
+        <div>
+          <div class="sb-name" id="bannerName"></div>
+          <div class="sb-id"   id="bannerId"></div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="clearStudent()">Change Student</button>
+      </div>
+
+      <button type="button" class="btn btn-cyan btn-full" onclick="goStep2()">Continue to Upload &rarr;</button>
+    </div>
+
+    <!-- ══ STEP 2 ══ -->
+    <div class="step-panel hidden" id="panel2">
+      <div class="form-group">
+        <label class="form-label">Question Paper PDF</label>
+        <div class="upload-zone" id="zone1" onclick="document.getElementById('paperFile').click()">
+          <input type="file" id="paperFile" name="questionPaper" accept=".pdf" style="display:none">
+          <div class="uz-icon">&#128203;</div>
+          <div class="uz-title">Question Paper</div>
+          <p class="uz-sub">Any size &bull; Single or multi-page &bull; Scanned or digital</p>
+          <div class="file-pill" id="paperPill"></div>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Student Answer Sheet PDF</label>
+        <div class="upload-zone" id="zone2" onclick="document.getElementById('answerFile').click()">
+          <input type="file" id="answerFile" name="answerFile" accept=".pdf" style="display:none">
+          <div class="uz-icon">&#9997;</div>
+          <div class="uz-title">Answer Sheet</div>
+          <p class="uz-sub">Handwritten or typed &bull; <strong style="color:var(--cyan)">ALL pages scanned</strong> &bull; Any file size</p>
+          <div class="file-pill" id="answerPill"></div>
+        </div>
+      </div>
+      <div style="display:flex;gap:.8rem;margin-top:.5rem">
+        <button type="button" class="btn btn-ghost" onclick="goStep(1)" style="flex:1">&larr; Back</button>
+        <button type="button" class="btn btn-cyan"  onclick="goStep3()" style="flex:2">Set Questions &rarr;</button>
+      </div>
+    </div>
+
+    <!-- ══ STEP 3 ══ -->
+    <div class="step-panel hidden" id="panel3">
+
+      <div class="sub-help">
+        <strong>Smart detection</strong> &mdash; AI recognises:
+        Q1(a) Q1(b) &nbsp;|&nbsp; Ans(a) Ans(b) &nbsp;|&nbsp; 1.a 1.b &nbsp;|&nbsp; 1(a) 1(b) &nbsp;|&nbsp; Q1 then a) b) c) below it
+      </div>
+
+      <!-- Global optional toggle -->
+      <div class="opt-row" onclick="toggleGlobalOpt()" id="globalOptRow">
+        <div class="tog-sw" id="globalSw"><div class="tog-kn"></div></div>
+        <div>
+          <div style="font-family:var(--syne);font-size:.88rem;font-weight:700">Optional Question Condition</div>
+          <div style="font-size:.78rem;color:var(--muted)">e.g. "Attempt any 5 of 7" — applies to ALL groups unless overridden per group</div>
+        </div>
+      </div>
+      <div class="opt-inputs" id="globalOptInputs">
+        <div class="form-group" style="margin:0">
+          <label class="form-label">Attempt</label>
+          <input class="form-input" type="number" id="globalN" min="1" max="50" placeholder="5" oninput="updGlobalOpt()">
+        </div>
+        <div class="form-group" style="margin:0">
+          <label class="form-label">Out of</label>
+          <input class="form-input" type="number" id="globalOf" min="1" max="50" placeholder="7" oninput="updGlobalOpt()">
+        </div>
+        <div class="form-group" style="margin:0">
+          <label class="form-label">Section Note (optional)</label>
+          <input class="form-input" type="text" id="globalNote" placeholder="from Section A" oninput="updGlobalOpt()">
+        </div>
+        <div class="opt-prev" id="globalPrev"></div>
+      </div>
+
+      <!-- Question groups -->
+      <p style="font-size:.85rem;color:var(--muted);margin:.4rem 0 .7rem">Define question groups with marks. You can set per-group optional conditions for multi-section papers:</p>
+      <div id="groupsContainer"></div>
+      <button type="button" class="add-group-btn" onclick="addGroup()">+ Add Question Group / Section</button>
+
+      <!-- Summary -->
+      <div id="qSummary" style="display:none;margin-top:1rem">
+        <div class="total-bar">
+          <span style="font-size:.85rem;color:var(--muted)">Total Questions</span>
+          <span class="total-num" id="totalQ">0</span>
+        </div>
+        <div class="total-bar" style="margin-top:.5rem">
+          <span style="font-size:.85rem;color:var(--muted)">Max Paper Marks</span>
+          <span class="total-num" id="totalM">0</span>
+        </div>
+        <div class="q-chips" id="qChips"></div>
+      </div>
+
+      <div style="display:flex;gap:.8rem;margin-top:1rem">
+        <button type="button" class="btn btn-ghost" onclick="goStep(2)" style="flex:1">&larr; Back</button>
+        <button type="button" class="btn btn-cyan"  onclick="doSubmit()" style="flex:2">&#128640; Evaluate All Pages</button>
+      </div>
+    </div>
+  </form>
+</div>
+</main>
+
+<script>
+// Fix sticky loader
+window.addEventListener('load', function() { document.getElementById('loadOverlay').style.display = 'none'; });
+window.addEventListener('pageshow', function() { document.getElementById('loadOverlay').style.display = 'none'; });
+
+// Student memory
+var SK = 'aes_student_v2';
+function loadStudent() {
+  try {
+    var s = JSON.parse(localStorage.getItem(SK));
+    if (!s) return;
+    if (s.name)    document.getElementById('studentName').value   = s.name;
+    if (s.rollId)  document.getElementById('studentRollId').value = s.rollId;
+    if (s.cls)     document.getElementById('className').value     = s.cls;
+    if (s.name || s.rollId) {
+      document.getElementById('studentBanner').style.display = 'flex';
+      document.getElementById('bannerName').textContent = 'Student: ' + (s.name || '(no name)');
+      document.getElementById('bannerId').textContent   = 'Roll ID: ' + (s.rollId || '—') + ' | Class: ' + (s.cls || '—');
+    }
+  } catch(e) {}
+}
+loadStudent();
+
+function clearStudent() {
+  localStorage.removeItem(SK);
+  document.getElementById('studentBanner').style.display = 'none';
+  ['studentName','studentRollId'].forEach(function(id){ document.getElementById(id).value=''; });
+}
+
+// Step navigation
+function goStep(n) {
+  [1,2,3].forEach(function(i) {
+    document.getElementById('panel'+i).classList.toggle('hidden',i!==n);
+    document.getElementById('dot'+i).className = 'step-dot'+(i<n?' done':i===n?' active':'');
+    document.getElementById('pill'+i).className= 'step-pill'+(i<n?' done':i===n?' active':'');
+  });
+  window.scrollTo(0,0);
+}
+
+function goStep2() {
+  var cls = document.getElementById('className').value.trim();
+  var sub = document.getElementById('subject').value.trim();
+  if (!cls) { showAlert('Please enter the class/section.','error'); return; }
+  if (!sub) { showAlert('Please enter the subject name.','error'); return; }
+  var name   = document.getElementById('studentName').value.trim();
+  var rollId = document.getElementById('studentRollId').value.trim();
+  localStorage.setItem(SK, JSON.stringify({name:name,rollId:rollId,cls:cls}));
+  goStep(2);
+}
+
+function goStep3() {
+  var p = document.getElementById('paperFile').files[0];
+  var a = document.getElementById('answerFile').files[0];
+  if (!p) { showAlert('Please upload the Question Paper PDF.','error'); return; }
+  if (!a) { showAlert('Please upload the Answer Sheet PDF.','error'); return; }
+  if (!document.getElementById('groupsContainer').children.length) addGroup();
+  goStep(3);
+}
+
+// File zones
+function setupZone(inId, zoneId, pillId) {
+  var inp=document.getElementById(inId), zone=document.getElementById(zoneId), pill=document.getElementById(pillId);
+  inp.addEventListener('change', function() {
+    if (!this.files[0]) return;
+    zone.classList.add('has-file');
+    pill.textContent = 'Selected: ' + this.files[0].name + ' (' + (this.files[0].size/1024/1024).toFixed(1) + ' MB)';
+    pill.classList.add('show');
+  });
+  zone.addEventListener('dragover', function(e){e.preventDefault();this.classList.add('dragover');});
+  zone.addEventListener('dragleave',function(){this.classList.remove('dragover');});
+  zone.addEventListener('drop', function(e){
+    e.preventDefault(); this.classList.remove('dragover');
+    var f=e.dataTransfer.files[0];
+    if(f&&f.name.toLowerCase().endsWith('.pdf')){
+      var dt=new DataTransfer();dt.items.add(f);inp.files=dt.files;inp.dispatchEvent(new Event('change'));
+    }
+  });
+}
+setupZone('paperFile','zone1','paperPill');
+setupZone('answerFile','zone2','answerPill');
+
+// Global optional toggle
+var globalOptOn = false;
+function toggleGlobalOpt() {
+  globalOptOn = !globalOptOn;
+  document.getElementById('globalSw').classList.toggle('on', globalOptOn);
+  document.getElementById('globalOptInputs').classList.toggle('show', globalOptOn);
+  if (!globalOptOn) document.getElementById('globalPrev').className='opt-prev';
+}
+function updGlobalOpt() {
+  var n=parseInt(document.getElementById('globalN').value)||0;
+  var of=parseInt(document.getElementById('globalOf').value)||0;
+  var note=document.getElementById('globalNote').value.trim();
+  var prev=document.getElementById('globalPrev');
+  if(n>0&&of>0){
+    prev.className='opt-prev show';
+    prev.textContent='Rule: Attempt any '+n+' of '+of+' questions'+(note?' ('+note+')':'');
+  } else prev.className='opt-prev';
+}
+function getGlobalOpt() {
+  if(!globalOptOn) return '';
+  var n=parseInt(document.getElementById('globalN').value)||0;
+  var of=parseInt(document.getElementById('globalOf').value)||0;
+  var note=document.getElementById('globalNote').value.trim();
+  if(n>0&&of>0) return 'Attempt any '+n+' of '+of+' questions'+(note?': '+note:'');
+  return '';
+}
+
+// Question groups
+var gc = 0;
+function addGroup() {
+  gc++;
+  var id = 'g'+gc;
+  var d  = document.createElement('div');
+  d.className='group-card'; d.id=id;
+  d.innerHTML =
+    '<div class="group-row">'
+    +'<div class="form-group" style="margin:0"><label class="form-label">From Q.No</label>'
+    +'<input type="number" class="form-input" id="'+id+'_from" min="1" max="200" placeholder="1" oninput="updGrp(\''+id+'\')" style="margin:0"></div>'
+    +'<div class="form-group" style="margin:0"><label class="form-label">To Q.No</label>'
+    +'<input type="number" class="form-input" id="'+id+'_to" min="1" max="200" placeholder="7" oninput="updGrp(\''+id+'\')" style="margin:0"></div>'
+    +'<div class="form-group" style="margin:0"><label class="form-label">Marks Each</label>'
+    +'<input type="number" class="form-input" id="'+id+'_m" min="1" max="100" placeholder="1" oninput="updGrp(\''+id+'\')" style="margin:0;text-align:center"></div>'
+    +'<button type="button" class="rm-btn" onclick="rmGrp(\''+id+'\')">&#215;</button>'
+    +'</div>'
+    // Per-group optional condition (for multi-section papers)
+    +'<div class="per-sec-opt" style="margin-top:.5rem">'
+    +'  <label style="cursor:pointer"><input type="checkbox" id="'+id+'_hasOpt" onchange="toggleGrpOpt(\''+id+'\')" style="margin-right:.4rem">This group has its own optional condition</label>'
+    +'</div>'
+    +'<div id="'+id+'_optBox" style="display:none;grid-template-columns:80px 80px 1fr;gap:.5rem;margin-top:.4rem">'
+    +'  <input type="number" class="form-input" id="'+id+'_optn" min="1" placeholder="Attempt" oninput="updGrp(\''+id+'\')" style="margin:0">'
+    +'  <input type="number" class="form-input" id="'+id+'_optof" min="1" placeholder="Out of" oninput="updGrp(\''+id+'\')" style="margin:0">'
+    +'  <input type="text"   class="form-input" id="'+id+'_optnote" placeholder="Note (optional)" oninput="updGrp(\''+id+'\')" style="margin:0">'
+    +'</div>'
+    +'<div class="group-preview" id="'+id+'_prev"></div>';
+  document.getElementById('groupsContainer').appendChild(d);
+  updSummary();
+}
+
+function toggleGrpOpt(id) {
+  var box = document.getElementById(id+'_optBox');
+  box.style.display = document.getElementById(id+'_hasOpt').checked ? 'grid' : 'none';
+}
+
+function rmGrp(id) { document.getElementById(id).remove(); updSummary(); }
+
+function updGrp(id) {
+  var f=parseInt(document.getElementById(id+'_from').value)||0;
+  var t=parseInt(document.getElementById(id+'_to').value)||0;
+  var m=parseInt(document.getElementById(id+'_m').value)||0;
+  var prev=document.getElementById(id+'_prev');
+  var hasOpt=document.getElementById(id+'_hasOpt').checked;
+  var optn=parseInt(document.getElementById(id+'_optn').value)||0;
+  var optof=parseInt(document.getElementById(id+'_optof').value)||0;
+  if(f>0&&t>=f&&m>0){
+    var cnt=t-f+1;
+    var txt='Q<span>'+f+'</span> to Q<span>'+t+'</span> &mdash; <span>'+cnt+' questions</span> x <span>'+m+' marks</span> = <span>'+(cnt*m)+' marks</span>';
+    if(hasOpt&&optn>0&&optof>0) txt+=' <span class="badge-optional">Attempt '+optn+' of '+optof+'</span>';
+    prev.className='group-preview show'; prev.innerHTML=txt;
+  } else prev.className='group-preview';
+  updSummary();
+}
+
+function getGroups() {
+  var gs=[];
+  document.querySelectorAll('.group-card').forEach(function(c){
+    var id=c.id;
+    var f=parseInt(document.getElementById(id+'_from').value)||0;
+    var t=parseInt(document.getElementById(id+'_to').value)||0;
+    var m=parseInt(document.getElementById(id+'_m').value)||0;
+    if(f>0&&t>=f&&m>0){
+      var g={fromQ:f,toQ:t,marksEach:m};
+      var hasOpt=document.getElementById(id+'_hasOpt').checked;
+      if(hasOpt){
+        var optn=parseInt(document.getElementById(id+'_optn').value)||0;
+        var optof=parseInt(document.getElementById(id+'_optof').value)||0;
+        var note=document.getElementById(id+'_optnote').value.trim();
+        if(optn>0&&optof>0) g.optRule='Attempt any '+optn+' of '+optof+(note?': '+note:'');
+      }
+      gs.push(g);
+    }
+  });
+  return gs;
+}
+
+function updSummary() {
+  var gs=getGroups();
+  if(!gs.length){document.getElementById('qSummary').style.display='none';return;}
+  var tq=0,tm=0,chips=[];
+  gs.forEach(function(g){var c=g.toQ-g.fromQ+1;tq+=c;tm+=c*g.marksEach;for(var q=g.fromQ;q<=g.toQ;q++)chips.push('Q'+q+'('+g.marksEach+'m)');});
+  document.getElementById('qSummary').style.display='block';
+  document.getElementById('totalQ').textContent=tq;
+  document.getElementById('totalM').textContent=tm;
+  document.getElementById('qChips').innerHTML=chips.map(function(c){return'<span class="q-chip">'+c+'</span>';}).join('');
+}
+
+function doSubmit() {
+  var gs=getGroups();
+  if(!gs.length){showAlert('Please add at least one question group.','error');return;}
+  // Build combined optional rule: global if set, otherwise per-group rules merged
+  var globalRule=getGlobalOpt();
+  var perGroupRules=gs.filter(function(g){return g.optRule;}).map(function(g){return g.optRule;}).join('; ');
+  var finalRule = globalRule || perGroupRules || '';
+  document.getElementById('questionDataJson').value=JSON.stringify(gs);
+  document.getElementById('optionalRuleField').value=finalRule;
+  document.getElementById('loadOverlay').style.display='flex';
+  document.getElementById('mainForm').submit();
+}
+
+function showAlert(m,t){
+  var d=document.getElementById('alertBox');
+  d.innerHTML='<div class="alert alert-'+(t||'info')+'">'+m+'</div>';
+  setTimeout(function(){d.innerHTML='';},5000);
+}
+var up=new URLSearchParams(location.search);
+if(up.get('error')==='invalidfile') showAlert('Only PDF files are accepted.','error');
+if(up.get('error')==='emptypdf')    showAlert('Could not read the PDF. Try another file.','error');
+if(up.get('error')==='noquestions') showAlert('Please configure at least one question group.','error');
+if(up.get('error')==='db')          showAlert('Database error. Check MySQL connection.','error');
+</script>
+</body>
+</html>
