@@ -21,9 +21,20 @@ public class DBConnection {
 //    private static final String USER     = "root";
 //    private static final String PASSWORD = "gc_brother"; 
 	
-	private static final String URL = System.getenv("DB_URL");
-	private static final String USER = System.getenv("DB_USER");
-	private static final String PASSWORD = System.getenv("DB_PASS");
+	private static final String URL =
+		    System.getenv("DB_URL") != null ?
+		    System.getenv("DB_URL") :
+		    "jdbc:mysql://localhost:3306/answer_evaluation_db?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true";
+
+		private static final String USER =
+		    System.getenv("DB_USER") != null ?
+		    System.getenv("DB_USER") :
+		    "root";
+
+		private static final String PASSWORD =
+		    System.getenv("DB_PASS") != null ?
+		    System.getenv("DB_PASS") :
+		    "gc_brother";
 
     // Load MySQL driver once when class is first used
     static {
