@@ -8,8 +8,8 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Set MySQL root password (no interactive prompt)
-RUN echo "mysql-server mysql-server/root_password password root" | debconf-set-selections
-RUN echo "mysql-server mysql-server/root_password_again password root" | debconf-set-selections
+RUN echo "mysql-server mysql-server/root_password password gc_brother" | debconf-set-selections
+RUN echo "mysql-server mysql-server/root_password_again password gc_brother" | debconf-set-selections
 
 # Copy SQL file
 COPY init.sql /init.sql

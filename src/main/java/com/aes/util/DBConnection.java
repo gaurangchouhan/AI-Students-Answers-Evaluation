@@ -19,7 +19,7 @@ public class DBConnection {
         "?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true";
 
     private static final String USER     = "root";
-    private static final String PASSWORD = "root"; 
+    private static final String PASSWORD = "gc_brother"; 
 	
 //	private static final String URL =
 //		    System.getenv("DB_URL") != null ?
